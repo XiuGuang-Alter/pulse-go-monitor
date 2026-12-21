@@ -13,6 +13,8 @@ const { DatabaseSync } = require('node:sqlite');
 const { launchServer, stopChild } = require('./launch-server.cjs');
 const execFileAsync = promisify(execFile);
 const root = path.resolve(__dirname, '..');
+const pulseDir = 'internal/pulse';
+const benchmarkFile = path.join(root, pulseDir, 'performance_v12_test.go');
 const ownedChildren=new Set();let interrupted;
 function checkInterrupted(){if(interrupted)throw interrupted;}
 async function launchOwned(binary,args){checkInterrupted();const app=await launchServer(binary,args);ownedChildren.add(app.child);app.child.once('exit',()=>ownedChildren.delete(app.child));checkInterrupted();return app;}
@@ -73,11 +75,23 @@ function safeOutput(destination) {
   fs.mkdirSync(out, {recursive:false});
   return out;
 }
+function productFiles(directory) {
+  const files = ['go.mod', 'go.sum'];
+  function walk(base) {
+    for (const entry of fs.readdirSync(path.join(directory, base), {withFileTypes:true})) {
+      const name = path.posix.join(base, entry.name);
+      if (entry.isDirectory()) {
+        if (base || name === 'internal' || name === 'web') walk(name);
+      } else if (entry.isFile() && (name.startsWith('web/') || (name.endsWith('.go') && !name.endsWith('_test.go')))) {
+        files.push(name);
+      }
+    }
+  }
+  walk('');
+  return files.sort();
+}
 function sourceFingerprint(directory) {
-  const files=[];
-  function walk(base) { for(const entry of fs.readdirSync(path.join(directory,base),{withFileTypes:true})) { const name=base?base+'/'+entry.name:entry.name; if(entry.isDirectory()) walk(name); else files.push(name); } }
-  for(const file of fs.readdirSync(directory).filter(n => n.endsWith('.go')&&!n.endsWith('_test.go') || ['go.mod','go.sum'].includes(n))) files.push(file);
-  walk('web'); files.sort();
+  const files = productFiles(directory);
   const digest=createHash('sha256'); for(const file of files) {digest.update(file+'\0');digest.update(fs.readFileSync(path.join(directory,file)));}
   return {sha256:digest.digest('hex'),files};
 }
@@ -186,19 +200,26 @@ function runCommand(exe,args,options={}) {
 function snapshotSources(folder,baselineRef) {
   const old=path.join(folder,'baseline-source'),current=path.join(folder,'candidate-source');fs.mkdirSync(old);fs.mkdirSync(current);
   const archive=path.join(folder,'baseline-source.tar');runCommand('git',['archive','--format=tar','--output='+archive,baselineRef]);runCommand('tar',['-xf',archive,'-C',old]);
-  for(const name of fs.readdirSync(root).filter(n=>n.endsWith('.go')&&!n.endsWith('_test.go') || ['go.mod','go.sum'].includes(n)))fs.copyFileSync(path.join(root,name),path.join(current,name));
-  fs.cpSync(path.join(root,'web'),path.join(current,'web'),{recursive:true});
-  for(const dir of [old,current]) {
-    for(const name of fs.readdirSync(dir).filter(n=>n.endsWith('_test.go')))fs.unlinkSync(path.join(dir,name));
-    fs.copyFileSync(path.join(root,'performance_v12_test.go'),path.join(dir,'performance_v12_test.go'));
+  for (const name of productFiles(root)) {
+    const dest = path.join(current, name);
+    fs.mkdirSync(path.dirname(dest), {recursive:true});
+    fs.copyFileSync(path.join(root, name), dest);
   }
+  // The v1.1 baseline kept its main package at the repository root.
+  for (const name of fs.readdirSync(old).filter(n => n.endsWith('_test.go'))) {
+    fs.unlinkSync(path.join(old, name));
+  }
+  const bench = fs.readFileSync(benchmarkFile, 'utf8');
+  fs.writeFileSync(path.join(old, 'performance_v12_test.go'), bench.replace(/^package pulse\b/, 'package main'));
+  fs.copyFileSync(benchmarkFile, path.join(current, pulseDir, 'performance_v12_test.go'));
   return {baseline:old,candidate:current};
 }
 function goBenchmarks(directory,version,out,preflight) {
   const bundled=path.join(root,'.tools','go','bin','go.exe'),go=process.env.PULSE_GO||(fs.existsSync(bundled)?bundled:'go');
   const env={...process.env,GOCACHE:path.join(root,'.cache','build'),GOPATH:path.join(root,'.cache','gopath'),GOTELEMETRY:'off',GOTOOLCHAIN:'local'};
   const args=['test','-run=^TestM4QueryPlans$','-bench=^BenchmarkM4','-benchtime='+(preflight?'1x':'10x'),'-count='+(preflight?'1':'3'),'-benchmem','-timeout=180s','-v'];
-  const result=spawnSync(go,args,{cwd:directory,env,windowsHide:true,encoding:'utf8',timeout:210000});
+  const cwd = version === 'baseline' ? directory : path.join(directory, pulseDir);
+  const result=spawnSync(go,args,{cwd,env,windowsHide:true,encoding:'utf8',timeout:210000});
   fs.writeFileSync(path.join(out,version+'-go-benchmark.txt'),(result.stdout||'')+(result.stderr||''));
   if(result.error||result.status!==0)throw Error(version+' Go benchmark failed: '+(result.error||result.stderr||result.stdout));
   return parseGoMeasurements(result.stdout,version,preflight);
@@ -220,7 +241,7 @@ async function main(argv=process.argv.slice(2)) {
   const writeJSON=(name,data)=>fs.writeFileSync(path.join(out,name),JSON.stringify(data,null,2)+'\n');
   const activity={active:0,peak:0,overlap:0,requests:0,urls:new Map(),reset(){if(this.active)throw Error('Previous upstream still active');this.peak=this.overlap=this.requests=0;this.urls.clear();},snapshot(){return {active:this.active,peak:this.peak,overlap:this.overlap,requests:this.requests};}};
   const flush=()=>{fs.writeFileSync(path.join(out,'matrix.csv'),rawCSV(matrix,columns));fs.writeFileSync(path.join(out,'storage-raw.csv'),rawCSV(storage,['version','round','operation','sample','elapsed_ms','note']));fs.writeFileSync(path.join(out,'go-raw.csv'),rawCSV(bench,['version','round','operation','elapsed_ms','bytes_per_op','allocs_per_op']));fs.writeFileSync(path.join(out,'matrix-status-samples.csv'),rawCSV(samples,['version','targets','concurrency','round','elapsed_ms','actual_writes','heap_alloc_bytes','goroutines','running']));writeJSON('storage-raw.json',storage);writeJSON('go-raw.json',bench);writeJSON('matrix-status-samples.json',samples);};
-  const environment={started_utc:new Date().toISOString(),preflight,platform:process.platform,arch:process.arch,node:process.version,cpu:os.cpus()[0]?.model,logical_cpus:os.cpus().length,total_memory_bytes:os.totalmem(),upstream_delay_ms:50,status_sample_interval_ms:50,write_poll_interval_ms:5,matrix_timing:'single activation transaction through final observed SQLite commit; excludes process startup; includes scheduler scan wait and sampling overhead',rss:'before activation and after completion only; not peak RSS',source_current:sourceFingerprint(root),runner_sha256:sha(fs.readFileSync(__filename)),benchmark_sha256:sha(fs.readFileSync(path.join(root,'performance_v12_test.go'))),binaries:{},baseline_ref:options.find(a=>a.startsWith('--baseline-ref='))?.slice(15)||'fbfd0be',go_benchmarks:skipGo?'explicitly skipped; no allocations evidence':'source snapshots (separate executables from supplied binary matrix)'};
+  const environment={started_utc:new Date().toISOString(),preflight,platform:process.platform,arch:process.arch,node:process.version,cpu:os.cpus()[0]?.model,logical_cpus:os.cpus().length,total_memory_bytes:os.totalmem(),upstream_delay_ms:50,status_sample_interval_ms:50,write_poll_interval_ms:5,matrix_timing:'single activation transaction through final observed SQLite commit; excludes process startup; includes scheduler scan wait and sampling overhead',rss:'before activation and after completion only; not peak RSS',source_current:sourceFingerprint(root),runner_sha256:sha(fs.readFileSync(__filename)),benchmark_sha256:sha(fs.readFileSync(benchmarkFile)),binaries:{},baseline_ref:options.find(a=>a.startsWith('--baseline-ref='))?.slice(15)||'fbfd0be',go_benchmarks:skipGo?'explicitly skipped; no allocations evidence':'source snapshots (separate executables from supplied binary matrix)'};
   try {
     for(const [version,binary] of Object.entries(binaries))environment.binaries[version]={path:binary,sha256:sha(fs.readFileSync(binary))};
     environment.git_head=runCommand('git',['rev-parse','HEAD']).trim();environment.git_status=runCommand('git',['status','--porcelain']);
@@ -240,7 +261,7 @@ async function main(argv=process.argv.slice(2)) {
       for(let round=1;round<=(preflight?1:3);round++){writeJSON('progress.json',{stage:'storage',version,round});const result=await storageRound(binary,version,fixtureDir,round,base,preflight);writeJSON(version+'-fixture-'+round+'.json',result.fixture);storage.push(...result.rows);flush();}
       if(sources) {bench.push(...goBenchmarks(sources[version],version,out,preflight));flush();}
     }
-    if(sourceFingerprint(root).sha256!==environment.source_current.sha256 || sha(fs.readFileSync(__filename))!==environment.runner_sha256 || sha(fs.readFileSync(path.join(root,'performance_v12_test.go')))!==environment.benchmark_sha256)throw Error('Runtime source or experiment harness changed during measurement');
+    if(sourceFingerprint(root).sha256!==environment.source_current.sha256 || sha(fs.readFileSync(__filename))!==environment.runner_sha256 || sha(fs.readFileSync(benchmarkFile))!==environment.benchmark_sha256)throw Error('Runtime source or experiment harness changed during measurement');
     for(const version of Object.keys(binaries))if(sha(fs.readFileSync(binaries[version]))!==environment.binaries[version].sha256)throw Error('Supplied binary changed during measurement');
     const compare=[...comparisons(matrix,['targets','concurrency'],'wall_ms'),...comparisons(storage.filter(r=>typeof r.elapsed_ms==='number'),['operation'],'elapsed_ms'),...comparisons(bench,['operation'],'elapsed_ms')];
     writeJSON('comparisons.json',compare);
