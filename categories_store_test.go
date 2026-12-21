@@ -14,9 +14,7 @@ func TestStorePersistsAndInfersErrorCategories(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	target, err := s.SaveTarget(ctx, 0, inputFor("http://example.com"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	for _, tc := range []struct {
 		kind   string
 		status int
@@ -25,32 +23,23 @@ func TestStorePersistsAndInfersErrorCategories(t *testing.T) {
 		{"ok", 404, ""}, {"request_error", 0, "unknown"}, {"http_error", 404, "http_4xx"}, {"http_error", 503, "http_5xx"},
 		{"http_error", 300, "http_other"}, {"assertion_failed", 200, "assertion"}, {"timeout", 0, "timeout"}, {"invalid_input", 0, "input"}, {"body_too_large", 200, "body_too_large"},
 	} {
-		if _, err = s.db.Exec(`INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at) VALUES(?,?,?, ?,1,?,'old DNS text must not be parsed',?)`, target.ID, target.URL, target.URL, tc.status, tc.kind, time.Now().UnixMilli()); err != nil {
-			t.Fatal(err)
-		}
+		execTestSQL(t, s.db, `INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at) VALUES(?,?,?, ?,1,?,'old DNS text must not be parsed',?)`, target.ID, target.URL, target.URL, tc.status, tc.kind, time.Now().UnixMilli())
 		rows, err := s.History(ctx, target.ID, 1, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, err)
 		if got := categoryOf(t, rows[0]); got != tc.want {
 			t.Fatalf("%s/%d category=%s want%s", tc.kind, tc.status, got, tc.want)
 		}
 		list, err := s.ListTargets(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, err)
 		if got := categoryOf(t, *list[0].Latest); got != tc.want {
 			t.Fatal(got)
 		}
 	}
 	result := Result{Kind: "request_error", ErrorCategory: "dns", URL: target.URL}
-	if err = s.RecordCheck(ctx, target, result, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	err = s.RecordCheck(ctx, target, result, time.Now())
+	requireNoError(t, err)
 	rows, err := s.History(ctx, target.ID, 1, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if got := categoryOf(t, rows[0]); got != "dns" {
 		t.Fatal(got)
 	}
@@ -60,9 +49,7 @@ func TestStoreErrorCategoriesRetainedFailuresOnly(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	target, err := s.SaveTarget(ctx, 0, inputFor("http://example.com"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	for _, tc := range []struct {
 		kind     string
 		status   int
@@ -73,9 +60,7 @@ func TestStoreErrorCategoriesRetainedFailuresOnly(t *testing.T) {
 		{"request_error", 0, nil, time.Now()}, {"http_error", 500, nil, time.Now()}, {"assertion_failed", 200, nil, time.Now()},
 		{"timeout", 0, "timeout", time.Now().Add(-31 * 24 * time.Hour)},
 	} {
-		if _, err = s.db.Exec(`INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at,error_category) VALUES(?,?,?, ?,1,?,'legacy',?,?)`, target.ID, target.URL, target.URL, tc.status, tc.kind, tc.at.UnixMilli(), tc.category); err != nil {
-			t.Fatal(err)
-		}
+		execTestSQL(t, s.db, `INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at,error_category) VALUES(?,?,?, ?,1,?,'legacy',?,?)`, target.ID, target.URL, target.URL, tc.status, tc.kind, tc.at.UnixMilli(), tc.category)
 	}
 	categories, ok := any(s).(interface {
 		ErrorCategories(context.Context, int64) (map[string]int, error)
@@ -84,9 +69,7 @@ func TestStoreErrorCategoriesRetainedFailuresOnly(t *testing.T) {
 		t.Fatal("missing retained error category aggregation")
 	}
 	got, err := categories.ErrorCategories(ctx, target.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	want := map[string]int{"dns": 1, "unknown": 2, "http_5xx": 1, "assertion": 1}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got%v want%v", got, want)
@@ -101,41 +84,26 @@ func TestMigrationSchema5AllPathsAndRollback(t *testing.T) {
 		t.Run(string(rune('0'+version)), func(t *testing.T) {
 			file := legacyDatabase(t)
 			db, err := sql.Open("sqlite", file)
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			if version >= 2 {
-				if _, err = db.Exec(schemaV2 + "INSERT INTO monitor_metadata VALUES('summary_started_at','123'); PRAGMA user_version=2;"); err != nil {
-					t.Fatal(err)
-				}
-				if _, err = db.Exec(`INSERT INTO daily_summaries VALUES(7,?,17,12,123,45,0)`, utcDay(time.Now()).Format("2006-01-02")); err != nil {
-					t.Fatal(err)
-				}
+				execTestSQL(t, db, schemaV2+"INSERT INTO monitor_metadata VALUES('summary_started_at','123'); PRAGMA user_version=2;")
+				execTestSQL(t, db, `INSERT INTO daily_summaries VALUES(7,?,17,12,123,45,0)`, utcDay(time.Now()).Format("2006-01-02"))
 			}
 			if version >= 3 {
-				if _, err = db.Exec(`ALTER TABLE targets ADD COLUMN rules TEXT NOT NULL DEFAULT '{}'; ALTER TABLE checks ADD COLUMN total_duration_ms REAL; ALTER TABLE checks ADD COLUMN config_version INTEGER; ALTER TABLE checks ADD COLUMN rules_snapshot TEXT; PRAGMA user_version=3;`); err != nil {
-					t.Fatal(err)
-				}
-				if _, err = db.Exec(`UPDATE targets SET rules='{"body_contains":"fixture"}'; UPDATE checks SET total_duration_ms=123.5,config_version=4,rules_snapshot='{"body_contains":"fixture"}';`); err != nil {
-					t.Fatal(err)
-				}
+				execTestSQL(t, db, `ALTER TABLE targets ADD COLUMN rules TEXT NOT NULL DEFAULT '{}'; ALTER TABLE checks ADD COLUMN total_duration_ms REAL; ALTER TABLE checks ADD COLUMN config_version INTEGER; ALTER TABLE checks ADD COLUMN rules_snapshot TEXT; PRAGMA user_version=3;`)
+				execTestSQL(t, db, `UPDATE targets SET rules='{"body_contains":"fixture"}'; UPDATE checks SET total_duration_ms=123.5,config_version=4,rules_snapshot='{"body_contains":"fixture"}';`)
 			}
 			if version == 4 {
-				if _, err = db.Exec("ALTER TABLE checks ADD COLUMN error_category TEXT; PRAGMA user_version=4;"); err != nil {
-					t.Fatal(err)
-				}
+				execTestSQL(t, db, "ALTER TABLE checks ADD COLUMN error_category TEXT; PRAGMA user_version=4;")
 			}
 			db.Close()
 			for range 2 {
 				s, err := OpenStore(file)
-				if err != nil {
-					t.Fatal(err)
-				}
+				requireNoError(t, err)
 				t.Cleanup(func() { s.Close() })
 				var actual int
-				if err = s.db.QueryRow("PRAGMA user_version").Scan(&actual); err != nil {
-					t.Fatal(err)
-				}
+				err = s.db.QueryRow("PRAGMA user_version").Scan(&actual)
+				requireNoError(t, err)
 				if actual != currentSchemaVersion {
 					t.Fatalf("version=%d want%d", actual, currentSchemaVersion)
 				}
@@ -164,21 +132,15 @@ func TestMigrationSchema5AllPathsAndRollback(t *testing.T) {
 			}
 			// Force failure AFTER ALTER and PRAGMA have succeeded, during required-index creation.
 			db, err = sql.Open("sqlite", file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err = db.Exec("DROP TABLE incidents; DROP TABLE alert_states; DROP TABLE alert_events; ALTER TABLE checks DROP COLUMN error_category; PRAGMA user_version=3; DROP INDEX checks_stats; CREATE TABLE checks_stats(fixture INTEGER);"); err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
+			execTestSQL(t, db, "DROP TABLE incidents; DROP TABLE alert_states; DROP TABLE alert_events; ALTER TABLE checks DROP COLUMN error_category; PRAGMA user_version=3; DROP INDEX checks_stats; CREATE TABLE checks_stats(fixture INTEGER);")
 			db.Close()
 			if s, err := OpenStore(file); err == nil {
 				s.Close()
 				t.Fatal("expected late migration failure")
 			}
 			db, err = sql.Open("sqlite", file)
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			defer db.Close()
 			var actual, count int
 			db.QueryRow("PRAGMA user_version").Scan(&actual)
@@ -203,26 +165,18 @@ func TestMigrationLateFailureRollsBackFromV1AndV2(t *testing.T) {
 		t.Run(string(rune('0'+version)), func(t *testing.T) {
 			file := legacyDatabase(t)
 			db, err := sql.Open("sqlite", file)
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			if version == 2 {
-				if _, err = db.Exec(schemaV2 + "INSERT INTO monitor_metadata VALUES('summary_started_at','123');PRAGMA user_version=2;"); err != nil {
-					t.Fatal(err)
-				}
+				execTestSQL(t, db, schemaV2+"INSERT INTO monitor_metadata VALUES('summary_started_at','123');PRAGMA user_version=2;")
 			}
-			if _, err = db.Exec("CREATE TABLE checks_stats(fixture INTEGER)"); err != nil {
-				t.Fatal(err)
-			}
+			execTestSQL(t, db, "CREATE TABLE checks_stats(fixture INTEGER)")
 			db.Close()
 			if s, err := OpenStore(file); err == nil {
 				s.Close()
 				t.Fatal("expected late failure")
 			}
 			db, err = sql.Open("sqlite", file)
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			defer db.Close()
 			var actual int
 			if err = db.QueryRow("PRAGMA user_version").Scan(&actual); err != nil || actual != version {

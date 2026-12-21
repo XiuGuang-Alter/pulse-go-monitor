@@ -47,9 +47,7 @@ func TestStatusExposesProcessHealth(t *testing.T) {
 		Status string        `json:"status"`
 		Health MonitorHealth `json:"monitor_health"`
 	}
-	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
 	if rr.Code != 200 || body.Status != "ok" || body.Health.State != "idle" {
 		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
 	}

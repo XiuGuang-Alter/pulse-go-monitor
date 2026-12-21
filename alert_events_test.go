@@ -13,9 +13,7 @@ import (
 
 func TestAlertEventMigrationSchema4Rollback(t *testing.T) {
 	source, db := backupFixture(t, 4, false)
-	if _, err := db.Exec("CREATE TABLE checks_stats(fixture INTEGER)"); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, db, "CREATE TABLE checks_stats(fixture INTEGER)")
 	if opened, err := OpenStore(source); err == nil {
 		opened.Close()
 		t.Fatal("expected migration failure")
@@ -27,13 +25,9 @@ func TestAlertEventMigrationSchema4Rollback(t *testing.T) {
 	if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('alert_events','alert_states')").Scan(&tables); err != nil || tables != 0 {
 		t.Fatalf("new tables survived rollback %d %v", tables, err)
 	}
-	if _, err := db.Exec("DROP TABLE checks_stats"); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, db, "DROP TABLE checks_stats")
 	opened, err := OpenStore(source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer opened.Close()
 	events, err := opened.AlertEvents(context.Background(), 0, 50, 0)
 	if err != nil || len(events) != 0 {
@@ -41,9 +35,7 @@ func TestAlertEventMigrationSchema4Rollback(t *testing.T) {
 	}
 	// A clean read-only maintenance connection must accept the migrated schema.
 	connection, _, err := openMaintenanceSource(context.Background(), source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	connection.Close()
 }
 
@@ -120,9 +112,7 @@ func TestAlertEventQueueSkipDeleteAndRestart(t *testing.T) {
 	// A new scheduler marks an interrupted queue without replaying it.
 	s.db.Exec("UPDATE alert_events SET notification_status='sending' WHERE id=?", event.eventID)
 	scheduler, err := NewScheduler(s, 1, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	scheduler.Stop()
 	events, _ = s.AlertEvents(ctx, 0, 50, 0)
 	if events[0].NotificationStatus != "interrupted" {
@@ -146,14 +136,11 @@ func TestAlertEventSchedulerRecordsWithoutDesktopAtCompletion(t *testing.T) {
 		completed = time.Now().UnixMilli()
 		return Result{Kind: "timeout"}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer scheduler.Stop()
 	for range 2 {
-		if err = scheduler.Trigger(target.ID); err != nil {
-			t.Fatal(err)
-		}
+		err = scheduler.Trigger(target.ID)
+		requireNoError(t, err)
 		scheduler.wg.Wait()
 	}
 	events, _ := s.AlertEvents(ctx, 0, 50, 0)
@@ -166,9 +153,7 @@ func eventCheck(t *testing.T, s *Store, target Target, kind, session string, des
 	t.Helper()
 	now := time.Now()
 	e, err := s.recordCheckWithEvents(context.Background(), target, Result{Kind: kind, StatusCode: 503, URL: target.URL, Detail: "secret response token", ErrorCategory: "untrusted private text"}, now, now, session, desktop)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	return e
 }
 
@@ -176,9 +161,7 @@ func TestAlertEventThresholdAndDisabledNotifications(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	target, err := s.SaveTarget(ctx, 0, inputFor("http://example.invalid/?secret=token"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	for _, kind := range []string{"ok", "timeout", "ok", "timeout"} {
 		if e := eventCheck(t, s, target, kind, "first", false); e != nil {
 			t.Fatalf("early event %+v", e)
@@ -214,9 +197,7 @@ func TestAlertEventAtomicRollback(t *testing.T) {
 	ctx := context.Background()
 	target, _ := s.SaveTarget(ctx, 0, inputFor("http://example.invalid/"))
 	eventCheck(t, s, target, "timeout", "run", true)
-	if _, err := s.db.Exec(`CREATE TRIGGER fail_event BEFORE INSERT ON alert_events BEGIN SELECT RAISE(ABORT,'test event failure'); END`); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, s.db, `CREATE TRIGGER fail_event BEFORE INSERT ON alert_events BEGIN SELECT RAISE(ABORT,'test event failure'); END`)
 	now := time.Now()
 	if _, err := s.recordCheckWithEvents(ctx, target, Result{Kind: "timeout"}, now, now, "run", true); err == nil {
 		t.Fatal("expected transaction failure")
@@ -267,9 +248,7 @@ func TestAlertEventConfigurationSessionAndDeletion(t *testing.T) {
 	if len(events) != 2 {
 		t.Fatalf("unexpected events %+v", events)
 	}
-	if err := s.DeleteTarget(ctx, target.ID); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, s.DeleteTarget(ctx, target.ID))
 	events, _ = s.AlertEvents(ctx, 0, 50, 0)
 	if len(events) != 0 {
 		t.Fatal("events survived delete")
@@ -292,9 +271,7 @@ func TestAlertEventPaginationRetentionAndValidation(t *testing.T) {
 	_, err := s.db.Exec(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1001)
  INSERT INTO alert_events(target_id,target_name,config_version,check_id,kind,error_category,occurred_at,notification_status,notification_reason)
  SELECT ?, 'snapshot',1,1,'fault','timeout',?,'disabled','' FROM n`, one.ID, time.Now().UnixMilli())
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	s.db.Exec("UPDATE alert_events SET occurred_at=? WHERE target_id=? AND id=(SELECT MAX(id) FROM alert_events)", time.Now().Add(-31*24*time.Hour).UnixMilli(), one.ID)
 	eventCheck(t, s, one, "timeout", "run", false)
 	eventCheck(t, s, one, "timeout", "run", false)

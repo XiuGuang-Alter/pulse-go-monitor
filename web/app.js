@@ -50,13 +50,14 @@ function notice(id, message = "") {
   node.hidden = !message;
 }
 async function api(path, options = {}) {
+  const timeout = AbortSignal.timeout(12000);
   const response = await fetch(path, {
     ...options,
     headers: {
       ...(options.body ? { "Content-Type": "application/json" } : {}),
       ...options.headers,
     },
-    signal: options.signal ?? AbortSignal.timeout(12000),
+    signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
   });
   if (!response.ok) {
     let message = "请求失败（" + response.status + "）";
@@ -302,15 +303,23 @@ function refresh() {
   refreshSerial = task.catch(() => {});
   return task;
 }
-function beginMutation() {
-  if (state.mutating) return false;
+async function mutateTarget(action, buttonId, errorId) {
+  if (state.mutating) return;
   state.mutating = true;
   render();
-  return true;
-}
-function endMutation() {
-  state.mutating = false;
-  render();
+  const submit = buttonId && $(buttonId);
+  if (submit) submit.disabled = true;
+  try {
+    await action();
+    await refresh();
+  } catch (error) {
+    if (errorId) notice(errorId, error.message);
+    else toast(error.message);
+  } finally {
+    if (submit) submit.disabled = false;
+    state.mutating = false;
+    render();
+  }
 }
 function applySavedTarget(saved) {
   const previous = state.targets.find((target) => target.id === saved.id);
@@ -366,21 +375,18 @@ function openForm(target = null) {
   notice("form-error");
   $("target-dialog").showModal();
 }
-$("target-form").addEventListener("submit", async (event) => {
+$("target-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!beginMutation()) return;
-  const form = event.currentTarget,
-    fields = form.elements,
-    data = {
+  const fields = event.currentTarget.elements;
+  return mutateTarget(async () => {
+    notice("form-error");
+    const data = {
       name: fields.namedItem("name").value,
       url: fields.namedItem("url").value,
       interval_seconds: Number(fields.namedItem("interval_seconds").value),
       timeout_seconds: Number(fields.namedItem("timeout_seconds").value),
       enabled: fields.namedItem("enabled").checked,
     };
-  $("save-target").disabled = true;
-  notice("form-error");
-  try {
     const rules=rulePayload();
     const body=JSON.stringify(data).slice(0,-1)+',"rules":'+rules+'}';
     const saved = await api(
@@ -390,13 +396,7 @@ $("target-form").addEventListener("submit", async (event) => {
     applySavedTarget(saved);
     $("target-dialog").close();
     toast("监测目标已保存");
-    await refresh();
-  } catch (error) {
-    notice("form-error", error.message);
-  } finally {
-    $("save-target").disabled = false;
-    endMutation();
-  }
+  }, "save-target", "form-error");
 });
 function encodedRuleString(value){return /[\u0000-\u001f\u007f]/.test(value)?{text:JSON.stringify(value),encoded:true}:{text:value,encoded:false};}
 function decodeRuleString(value,encoded){if(!encoded)return value;let parsed;try{parsed=JSON.parse(value);}catch{throw Error('含控制字符的规则应填写有效JSON字符串');}if(typeof parsed!=='string')throw Error('含控制字符的规则应填写JSON字符串');return parsed;}
@@ -436,9 +436,8 @@ async function checkNow(target) {
     toast(error.message);
   }
 }
-async function toggle(target) {
-  if (!beginMutation()) return;
-  try {
+function toggle(target) {
+  return mutateTarget(async () => {
     const saved = await api(`/api/targets/${target.id}`, {
       method: "PUT",
       body: JSON.stringify({ ...input(target), enabled: !target.enabled }),
@@ -447,12 +446,7 @@ async function toggle(target) {
     toast(
       target.enabled ? "自动监测已暂停；在途检查仍可完成" : "自动监测已恢复",
     );
-    await refresh();
-  } catch (error) {
-    toast(error.message);
-  } finally {
-    endMutation();
-  }
+  });
 }
 function openDelete(target) {
   if (state.mutating) return;
@@ -462,24 +456,16 @@ function openDelete(target) {
   notice("delete-error");
   $("delete-dialog").showModal();
 }
-$("confirm-delete").addEventListener("click", async () => {
+$("confirm-delete").addEventListener("click", () => {
   const target = state.deleting;
   if (!target) return;
-  if (!beginMutation()) return;
-  $("confirm-delete").disabled = true;
-  try {
+  return mutateTarget(async () => {
     await api(`/api/targets/${target.id}`, { method: "DELETE" });
     state.targets = state.targets.filter((item) => item.id !== target.id);
     render();
     $("delete-dialog").close();
     toast("目标及历史已删除");
-    await refresh();
-  } catch (error) {
-    notice("delete-error", error.message);
-  } finally {
-    $("confirm-delete").disabled = false;
-    endMutation();
-  }
+  }, "confirm-delete", "delete-error");
 });
 function openHistory(target) {
   state.historyId = target.id;

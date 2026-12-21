@@ -122,7 +122,7 @@
     notice("incident-detail-error");
     try {
       const detail = await api("/api/incidents/" + id + "/checks", {
-        signal: AbortSignal.any([pending.signal, AbortSignal.timeout(12000)]),
+        signal: pending.signal,
       });
       if (detailRequest !== pending || !detailDialog.open) return;
       snapshot = detail;
@@ -193,7 +193,7 @@
     if (append) query.set("before_id", String(items.at(-1).id));
     try {
       const response = await api("/api/incidents?" + query, {
-        signal: AbortSignal.any([pending.signal, AbortSignal.timeout(12000)]),
+        signal: pending.signal,
       });
       if (request !== pending || !dialog.open) return;
       const page = response.items.slice(0, pageSize);

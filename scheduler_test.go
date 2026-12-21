@@ -36,20 +36,16 @@ func TestSchedulerBoundsAndStop(t *testing.T) {
 		<-ctx.Done()
 		return Result{Kind: "request_error"}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	scheduler.Start()
 	defer scheduler.Stop()
-	if err = scheduler.Trigger(targets[0].ID); err != nil {
-		t.Fatal(err)
-	}
+	err = scheduler.Trigger(targets[0].ID)
+	requireNoError(t, err)
 	if err = scheduler.Trigger(targets[0].ID); !errors.Is(err, ErrBusy) {
 		t.Fatal("duplicate allowed", err)
 	}
-	if err = scheduler.Trigger(targets[1].ID); err != nil {
-		t.Fatal(err)
-	}
+	err = scheduler.Trigger(targets[1].ID)
+	requireNoError(t, err)
 	if err = scheduler.Trigger(targets[2].ID); !errors.Is(err, ErrBusy) {
 		t.Fatal("concurrency limit ignored", err)
 	}
@@ -89,7 +85,7 @@ func TestSchedulerAutomaticAndPaused(t *testing.T) {
 	}
 	store.db.Exec("UPDATE targets SET next_check_at=0 WHERE id=?", target.ID)
 	await(t, func() bool { return count(target.ID) == 2 })
-	await(t, func() bool { return len(scheduler.RunningIDs()) == 0 })
+	await(t, func() bool { return scheduler.RunningCount() == 0 })
 	if err := scheduler.Trigger(paused.ID); err != nil {
 		t.Fatal("manual check of paused target denied", err)
 	}
@@ -104,9 +100,7 @@ func TestSchedulerConfigurationChangesDuringCheck(t *testing.T) {
 			store := testStore(t)
 			ctx := context.Background()
 			target, err := store.SaveTarget(ctx, 0, inputFor("https://example.com/old"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			started := make(chan string, 2)
 			release := make(chan struct{})
 			scheduler, err := NewScheduler(store, 1, func(ctx context.Context, url string, timeout time.Duration) Result {
@@ -117,13 +111,9 @@ func TestSchedulerConfigurationChangesDuringCheck(t *testing.T) {
 				}
 				return Result{URL: url, Kind: "ok", StatusCode: 200, Detail: "controlled completion"}
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			defer scheduler.Stop()
-			if err := scheduler.Trigger(target.ID); err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, scheduler.Trigger(target.ID))
 			select {
 			case url := <-started:
 				if url != "https://example.com/old" {
@@ -146,11 +136,9 @@ func TestSchedulerConfigurationChangesDuringCheck(t *testing.T) {
 				}
 				updated, err = store.SaveTarget(ctx, target.ID, in)
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			close(release)
-			await(t, func() bool { return len(scheduler.RunningIDs()) == 0 })
+			await(t, func() bool { return scheduler.RunningCount() == 0 })
 			if action == "delete" {
 				if _, err := store.GetTarget(ctx, target.ID); !errors.Is(err, ErrNotFound) {
 					t.Fatalf("deleted target returned: %v", err)
@@ -178,7 +166,7 @@ func TestSchedulerConfigurationChangesDuringCheck(t *testing.T) {
 			}
 			scheduler.scheduleDue()
 			if action == "pause" {
-				if len(scheduler.RunningIDs()) != 0 {
+				if scheduler.RunningCount() != 0 {
 					t.Fatal("paused target launched another automatic check")
 				}
 				select {
@@ -195,7 +183,7 @@ func TestSchedulerConfigurationChangesDuringCheck(t *testing.T) {
 				case <-time.After(time.Second):
 					t.Fatal("updated target was not checked when due")
 				}
-				await(t, func() bool { return len(scheduler.RunningIDs()) == 0 })
+				await(t, func() bool { return scheduler.RunningCount() == 0 })
 				history, err := store.History(ctx, target.ID, 10, 0)
 				if err != nil || len(history) != 2 || history[0].InputURL != "https://example.com/new" {
 					t.Fatalf("new configuration result not saved: %+v %v", history, err)

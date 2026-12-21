@@ -2,18 +2,30 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
 	"time"
 )
 
+func requireNoError(t testing.TB, err error) {
+	if err != nil {
+		t.Helper()
+		t.Fatal(err)
+	}
+}
+
+func execTestSQL(t testing.TB, db *sql.DB, query string, args ...any) {
+	t.Helper()
+	_, err := db.Exec(query, args...)
+	requireNoError(t, err)
+}
+
 func testStore(t *testing.T) *Store {
 	t.Helper()
 	s, err := OpenStore(filepath.Join(t.TempDir(), "monitor.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	t.Cleanup(func() { s.Close() })
 	return s
 }
@@ -25,26 +37,19 @@ func TestStoreLifecycle(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "monitor.db")
 	s, err := OpenStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	target, err := s.SaveTarget(ctx, 0, inputFor("https://example.com"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if target.ID <= 0 || target.NextCheckAt > time.Now().UnixMilli() {
 		t.Fatalf("bad target %+v", target)
 	}
 	for _, kind := range []string{"ok", "http_error", "ok"} {
-		if err = s.RecordCheck(ctx, target, Result{URL: target.URL, Kind: kind, StatusCode: 200, Duration: 10 * time.Millisecond, Detail: kind}, time.Now()); err != nil {
-			t.Fatal(err)
-		}
+		err = s.RecordCheck(ctx, target, Result{URL: target.URL, Kind: kind, StatusCode: 200, Duration: 10 * time.Millisecond, Detail: kind}, time.Now())
+		requireNoError(t, err)
 	}
 	s.Close()
 	s, err = OpenStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer s.Close()
 	list, err := s.ListTargets(ctx)
 	if err != nil || len(list) != 1 {
@@ -69,16 +74,14 @@ func TestStoreLifecycle(t *testing.T) {
 		t.Fatal(updated, err)
 	}
 	next := updated.NextCheckAt
-	if err = s.RecordCheck(ctx, target, Result{URL: target.URL, Kind: "ok"}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	err = s.RecordCheck(ctx, target, Result{URL: target.URL, Kind: "ok"}, time.Now())
+	requireNoError(t, err)
 	updated, _ = s.GetTarget(ctx, target.ID)
 	if updated.NextCheckAt != next || updated.Enabled {
 		t.Fatal("stale check overwrote configuration")
 	}
-	if err = s.DeleteTarget(ctx, target.ID); err != nil {
-		t.Fatal(err)
-	}
+	err = s.DeleteTarget(ctx, target.ID)
+	requireNoError(t, err)
 	if _, err = s.GetTarget(ctx, target.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
@@ -107,14 +110,10 @@ func TestStoreValidationAndRetention(t *testing.T) {
 	tx, _ := s.db.Begin()
 	for n := 0; n < 1002; n++ {
 		_, err := tx.Exec("INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at) VALUES(?,?,?,?,?,?,?,?)", target.ID, target.URL, target.URL, 200, 1, "ok", "old", time.Now().Add(-31*24*time.Hour).UnixMilli())
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, err)
 	}
 	tx.Commit()
-	if err := s.RecordCheck(ctx, target, Result{Kind: "ok", URL: target.URL}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, s.RecordCheck(ctx, target, Result{Kind: "ok", URL: target.URL}, time.Now()))
 	rows, _ := s.History(ctx, target.ID, 200, 0)
 	if len(rows) != 1 {
 		t.Fatalf("retention got %d rows", len(rows))
@@ -131,33 +130,23 @@ func TestStoreHidesExpiredHistoryAndLimitsSamples(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	target, err := s.SaveTarget(ctx, 0, inputFor("https://example.com"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	tx, err := s.db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	for n := 0; n < 1002; n++ {
 		_, err = tx.Exec("INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at) VALUES(?,?,?,?,?,?,?,?)", target.ID, target.URL, target.URL, 200, 1, "ok", "fixture", time.Now().UnixMilli())
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, err)
 	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if err = s.RecordCheck(ctx, target, Result{Kind: "ok", URL: target.URL}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	err = tx.Commit()
+	requireNoError(t, err)
+	err = s.RecordCheck(ctx, target, Result{Kind: "ok", URL: target.URL}, time.Now())
+	requireNoError(t, err)
 	var count int
 	s.db.QueryRow("SELECT COUNT(*) FROM checks WHERE target_id=?", target.ID).Scan(&count)
 	if count != 1000 {
 		t.Fatalf("retained %d, want 1000", count)
 	}
-	if _, err = s.db.Exec("UPDATE checks SET checked_at=?", time.Now().Add(-31*24*time.Hour).UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, s.db, "UPDATE checks SET checked_at=?", time.Now().Add(-31*24*time.Hour).UnixMilli())
 	rows, err := s.History(ctx, target.ID, 10, 0)
 	if err != nil || len(rows) != 0 {
 		t.Fatal("expired paused history still visible", len(rows), err)

@@ -18,29 +18,22 @@ func transferFixture(t *testing.T) (string, *Store, Target) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "source.db")
 	s, err := OpenStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	t.Cleanup(func() { s.Close() })
 	in := inputFor("https://example.test/path?token=fake-secret#fragment")
 	in.Rules = json.RawMessage(`{"json_equals":[{"pointer":"/n","equals":9007199254740993}]}`)
 	target, err := s.SaveTarget(context.Background(), 0, in)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	return path, s, target
 }
 
 func transferDocument(t *testing.T, targets []TargetInput) string {
 	t.Helper()
 	b, err := json.Marshal(map[string]any{"format_version": 1, "generated_at": "2026-11-08T00:00:00Z", "redacted": false, "contains_sensitive_data": true, "targets": targets})
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	path := filepath.Join(t.TempDir(), "input.json")
-	if err = os.WriteFile(path, b, 0600); err != nil {
-		t.Fatal(err)
-	}
+	err = os.WriteFile(path, b, 0600)
+	requireNoError(t, err)
 	return path
 }
 
@@ -48,9 +41,7 @@ func TestTransferConfigurationRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	source, _, target := transferFixture(t)
 	safe := filepath.Join(t.TempDir(), "safe.json")
-	if err := ExportConfiguration(ctx, source, safe, false); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, ExportConfiguration(ctx, source, safe, false))
 	raw, _ := os.ReadFile(safe)
 	if strings.Contains(string(raw), "fake-secret") || !strings.Contains(string(raw), `"redacted": true`) {
 		t.Fatalf("unsafe export %s", raw)
@@ -59,9 +50,7 @@ func TestTransferConfigurationRoundTrip(t *testing.T) {
 		t.Fatal("redacted file imported")
 	}
 	full := filepath.Join(t.TempDir(), "full.json")
-	if err := ExportConfiguration(ctx, source, full, true); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, ExportConfiguration(ctx, source, full, true))
 	dest := filepath.Join(t.TempDir(), "new.db")
 	report, err := ImportConfiguration(ctx, full, dest, false, true)
 	if err != nil || report.SourceTargets != 1 || report.EnabledTargets != 0 || !report.DryRun {
@@ -75,9 +64,7 @@ func TestTransferConfigurationRoundTrip(t *testing.T) {
 		t.Fatalf("import %+v %v", report, err)
 	}
 	db, err := OpenStore(dest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer db.Close()
 	list, err := db.ListTargets(ctx)
 	if err != nil || len(list) != 1 || list[0].Enabled || list[0].URL != target.URL || !strings.Contains(string(list[0].Rules), "9007199254740993") {
@@ -139,9 +126,7 @@ func TestTransferConfigurationValidation(t *testing.T) {
 func TestTransferImportTransactionRollback(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if _, err := s.db.Exec(`CREATE TRIGGER fail_second BEFORE INSERT ON targets WHEN NEW.name='second' BEGIN SELECT RAISE(ABORT,'test failure'); END`); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, s.db, `CREATE TRIGGER fail_second BEFORE INSERT ON targets WHEN NEW.name='second' BEGIN SELECT RAISE(ABORT,'test failure'); END`)
 	first := inputFor("https://example.test")
 	first.Name = "first"
 	second := first
@@ -184,12 +169,8 @@ func TestTransferPublicationRechecksSQLiteSidecars(t *testing.T) {
 			dir := t.TempDir()
 			temp := filepath.Join(dir, "staged.db")
 			dest := filepath.Join(dir, "target.db")
-			if err := os.WriteFile(temp, []byte("staged"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(dest+suffix, []byte("other operation"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, os.WriteFile(temp, []byte("staged"), 0600))
+			requireNoError(t, os.WriteFile(dest+suffix, []byte("other operation"), 0600))
 			if err := publishConfigurationDatabase(temp, dest); err == nil {
 				t.Fatal("published alongside existing SQLite sidecar")
 			}
@@ -222,9 +203,7 @@ func TestTransferCancellationAndFilePublicationFailure(t *testing.T) {
 	}
 	dir := t.TempDir()
 	full := filepath.Join(t.TempDir(), "full.json")
-	if err := ExportConfiguration(context.Background(), source, full, true); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, ExportConfiguration(context.Background(), source, full, true))
 	if _, err := ImportConfiguration(ctx, full, filepath.Join(dir, "cancelled.db"), false, false); !errors.Is(err, context.Canceled) {
 		t.Fatalf("import cancellation %v", err)
 	}
@@ -263,9 +242,7 @@ func TestTransferMaximumLegalEscapedConfigurationRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	source := filepath.Join(t.TempDir(), "max.db")
 	s, err := OpenStore(source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer s.Close()
 	equals, _ := json.Marshal(strings.Repeat("\x00", 256))
 	rules := CheckRules{BodyContains: strings.Repeat("\x00", 256)}
@@ -277,14 +254,12 @@ func TestTransferMaximumLegalEscapedConfigurationRoundTrip(t *testing.T) {
 		in := inputFor("https://example.test")
 		in.Name = fmt.Sprintf("escaped %d", i)
 		in.Rules = rawRules
-		if _, err = s.SaveTarget(ctx, 0, in); err != nil {
-			t.Fatal(err)
-		}
+		_, err = s.SaveTarget(ctx, 0, in)
+		requireNoError(t, err)
 	}
 	output := filepath.Join(t.TempDir(), "large.json")
-	if err = ExportConfiguration(ctx, source, output, true); err != nil {
-		t.Fatal(err)
-	}
+	err = ExportConfiguration(ctx, source, output, true)
+	requireNoError(t, err)
 	info, err := os.Stat(output)
 	if err != nil || info.Size() <= 1<<20 {
 		t.Fatalf("fixture did not exercise JSON expansion: %v %v", info, err)
@@ -300,35 +275,27 @@ func TestTransferHistoryRangePrecisionAndCSV(t *testing.T) {
 	from := time.Now().UTC().Truncate(time.Second)
 	to := from.Add(time.Hour)
 	tx, err := s.db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	for i := 0; i < 450; i++ {
 		_, err = tx.Exec(`INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at,config_version,rules_snapshot) VALUES(?,?,?,?,?,?,?,?,?,?)`, target.ID, target.URL, target.URL, 200, 1.25, "=danger", "old secret", from.Add(time.Duration(i)*time.Second).UnixMilli(), int64(9007199254740993), `{"json_equals":[{"pointer":"/n","equals":9007199254740993}]}`)
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, err)
 	}
 	for _, at := range []time.Time{from.Add(-time.Millisecond), to, time.Now().Add(-31 * 24 * time.Hour)} {
-		if _, err = tx.Exec(`INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at) VALUES(?,?,?,?,?,?,?,?)`, target.ID, target.URL, target.URL, 500, 2, "http_error", "secret", at.UnixMilli()); err != nil {
-			t.Fatal(err)
-		}
+		_, err = tx.Exec(`INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at) VALUES(?,?,?,?,?,?,?,?)`, target.ID, target.URL, target.URL, 500, 2, "http_error", "secret", at.UnixMilli())
+		requireNoError(t, err)
 	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	err = tx.Commit()
+	requireNoError(t, err)
 	dest := filepath.Join(t.TempDir(), "history.json")
-	if err = ExportHistory(ctx, source, dest, target.ID, from, to, "json"); err != nil {
-		t.Fatal(err)
-	}
+	err = ExportHistory(ctx, source, dest, target.ID, from, to, "json")
+	requireNoError(t, err)
 	raw, _ := os.ReadFile(dest)
 	var data struct {
 		Checks   []CheckRecord  `json:"checks"`
 		Metadata map[string]any `json:"metadata"`
 	}
-	if err = json.Unmarshal(raw, &data); err != nil {
-		t.Fatal(err)
-	}
+	err = json.Unmarshal(raw, &data)
+	requireNoError(t, err)
 	if len(data.Checks) != 450 || data.Checks[0].CheckedAt != from.UnixMilli() || data.Checks[0].TotalDurationMS != nil || data.Checks[0].ConfigVersion == nil || *data.Checks[0].ConfigVersion != 9007199254740993 || data.Metadata["retained_data_only"] != true {
 		t.Fatalf("history count=%d metadata=%v", len(data.Checks), data.Metadata)
 	}
@@ -338,9 +305,8 @@ func TestTransferHistoryRangePrecisionAndCSV(t *testing.T) {
 	// checked_at stores integer milliseconds; a nanosecond range boundary must
 	// still follow the precise left-closed/right-open comparison.
 	fine := filepath.Join(t.TempDir(), "fine.json")
-	if err = ExportHistory(ctx, source, fine, target.ID, from.Add(time.Nanosecond), from.Add(time.Second+time.Nanosecond), "json"); err != nil {
-		t.Fatal(err)
-	}
+	err = ExportHistory(ctx, source, fine, target.ID, from.Add(time.Nanosecond), from.Add(time.Second+time.Nanosecond), "json")
+	requireNoError(t, err)
 	fineRaw, _ := os.ReadFile(fine)
 	var fineData struct {
 		Checks []CheckRecord `json:"checks"`
@@ -349,18 +315,13 @@ func TestTransferHistoryRangePrecisionAndCSV(t *testing.T) {
 		t.Fatalf("sub-millisecond range %+v %v", fineData, err)
 	}
 	csvPath := filepath.Join(t.TempDir(), "history.csv")
-	if err = ExportHistory(ctx, source, csvPath, target.ID, from, to, "csv"); err != nil {
-		t.Fatal(err)
-	}
+	err = ExportHistory(ctx, source, csvPath, target.ID, from, to, "csv")
+	requireNoError(t, err)
 	f, err := os.Open(csvPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer f.Close()
 	records, err := csv.NewReader(f).ReadAll()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if len(records) != 452 {
 		t.Fatalf("CSV rows %d", len(records))
 	}
@@ -375,9 +336,8 @@ func TestTransferHistoryRangePrecisionAndCSV(t *testing.T) {
 		t.Fatal("CSV metadata lost selected target")
 	}
 	empty := filepath.Join(t.TempDir(), "empty.csv")
-	if err = ExportHistory(ctx, source, empty, target.ID, to, to.Add(time.Hour), "csv"); err != nil {
-		t.Fatal(err)
-	}
+	err = ExportHistory(ctx, source, empty, target.ID, to, to.Add(time.Hour), "csv")
+	requireNoError(t, err)
 	emptyRaw, _ := os.ReadFile(empty)
 	if !strings.Contains(string(emptyRaw), "metadata") || !strings.Contains(string(emptyRaw), to.Format(time.RFC3339Nano)) {
 		t.Fatal("empty CSV lost range")
@@ -398,37 +358,23 @@ func TestTransferLegacyReadOnly(t *testing.T) {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "old.db")
 			db, err := sql.Open("sqlite", path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			defer db.Close()
-			if _, err = db.Exec(schemaV1); err != nil {
-				t.Fatal(err)
-			}
+			execTestSQL(t, db, schemaV1)
 			if version >= 2 {
-				if _, err = db.Exec(schemaV2); err != nil {
-					t.Fatal(err)
-				}
+				execTestSQL(t, db, schemaV2)
 			}
 			if version >= 3 {
-				if _, err = db.Exec(`ALTER TABLE targets ADD COLUMN rules TEXT NOT NULL DEFAULT '{}';ALTER TABLE checks ADD COLUMN total_duration_ms REAL;ALTER TABLE checks ADD COLUMN config_version INTEGER;ALTER TABLE checks ADD COLUMN rules_snapshot TEXT;`); err != nil {
-					t.Fatal(err)
-				}
+				execTestSQL(t, db, `ALTER TABLE targets ADD COLUMN rules TEXT NOT NULL DEFAULT '{}';ALTER TABLE checks ADD COLUMN total_duration_ms REAL;ALTER TABLE checks ADD COLUMN config_version INTEGER;ALTER TABLE checks ADD COLUMN rules_snapshot TEXT;`)
 			}
 			if version >= 4 {
-				if _, err = db.Exec(`ALTER TABLE checks ADD COLUMN error_category TEXT`); err != nil {
-					t.Fatal(err)
-				}
+				execTestSQL(t, db, `ALTER TABLE checks ADD COLUMN error_category TEXT`)
 			}
-			if _, err = db.Exec(fmt.Sprintf(`PRAGMA user_version=%d;INSERT INTO targets(name,url,interval_seconds,timeout_seconds,enabled,created_at,next_check_at) VALUES('old','https://example.test',5,1,1,0,0);INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at) VALUES(1,'https://example.test','',200,1,'ok','secret',0)`, version)); err != nil {
-				t.Fatal(err)
-			}
-			if err = ExportConfiguration(context.Background(), path, filepath.Join(t.TempDir(), "config.json"), true); err != nil {
-				t.Fatal(err)
-			}
-			if err = ExportHistory(context.Background(), path, filepath.Join(t.TempDir(), "history.json"), 1, time.Unix(0, 0), time.Now(), "json"); err != nil {
-				t.Fatal(err)
-			}
+			execTestSQL(t, db, fmt.Sprintf(`PRAGMA user_version=%d;INSERT INTO targets(name,url,interval_seconds,timeout_seconds,enabled,created_at,next_check_at) VALUES('old','https://example.test',5,1,1,0,0);INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at) VALUES(1,'https://example.test','',200,1,'ok','secret',0)`, version))
+			err = ExportConfiguration(context.Background(), path, filepath.Join(t.TempDir(), "config.json"), true)
+			requireNoError(t, err)
+			err = ExportHistory(context.Background(), path, filepath.Join(t.TempDir(), "history.json"), 1, time.Unix(0, 0), time.Now(), "json")
+			requireNoError(t, err)
 			var got, count int
 			db.QueryRow("PRAGMA user_version").Scan(&got)
 			db.QueryRow("SELECT count(*) FROM checks").Scan(&count)

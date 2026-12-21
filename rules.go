@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -49,43 +49,32 @@ func parseRules(raw json.RawMessage) (CheckRules, error) {
 	if err := decoder.Decode(&fields); err != nil {
 		return invalid("检查规则：需要JSON对象，仅支持expected_statuses、body_contains和json_equals，不允许未知字段")
 	}
-	if len(fields.ExpectedStatuses) > 0 {
-		if err := json.Unmarshal(fields.ExpectedStatuses, &rules.ExpectedStatuses); err != nil {
-			return invalid("expected_statuses：需要200–599的整数数组，最多10项")
-		}
+	if len(fields.ExpectedStatuses) > 0 && json.Unmarshal(fields.ExpectedStatuses, &rules.ExpectedStatuses) != nil {
+		return invalid("expected_statuses：需要200–599的整数数组，最多10项")
 	}
 	if len(rules.ExpectedStatuses) > 10 {
 		return invalid("expected_statuses：最多10项状态码")
 	}
-	if len(fields.BodyContains) > 0 {
-		if err := json.Unmarshal(fields.BodyContains, &rules.BodyContains); err != nil {
-			return invalid("body_contains：需要字符串，最长256个UTF-8字节")
-		}
+	if len(fields.BodyContains) > 0 && json.Unmarshal(fields.BodyContains, &rules.BodyContains) != nil {
+		return invalid("body_contains：需要字符串，最长256个UTF-8字节")
 	}
 	if len(rules.BodyContains) > 256 {
 		return invalid("body_contains：最长256个UTF-8字节，按字节而非字符计数")
 	}
 	var assertions []json.RawMessage
-	if len(fields.JSONEquals) > 0 {
-		if err := json.Unmarshal(fields.JSONEquals, &assertions); err != nil {
-			return invalid("json_equals：需要JSON规则数组，最多5项")
-		}
+	if len(fields.JSONEquals) > 0 && json.Unmarshal(fields.JSONEquals, &assertions) != nil {
+		return invalid("json_equals：需要JSON规则数组，最多5项")
 	}
 	if len(assertions) > 5 {
 		return invalid("json_equals：最多5项JSON规则")
 	}
-	codes := map[int]bool{}
 	for _, code := range rules.ExpectedStatuses {
 		if code < 200 || code > 599 {
 			return invalid("expected_statuses：状态码范围为200–599")
 		}
-		codes[code] = true
 	}
-	rules.ExpectedStatuses = nil
-	for code := range codes {
-		rules.ExpectedStatuses = append(rules.ExpectedStatuses, code)
-	}
-	sort.Ints(rules.ExpectedStatuses)
+	slices.Sort(rules.ExpectedStatuses)
+	rules.ExpectedStatuses = slices.Compact(rules.ExpectedStatuses)
 	for index, rawAssertion := range assertions {
 		var assertion JSONAssertion
 		decoder := json.NewDecoder(bytes.NewReader(rawAssertion))
@@ -134,12 +123,7 @@ func (r CheckRules) acceptsStatus(code int) bool {
 	if len(r.ExpectedStatuses) == 0 {
 		return code >= 200 && code <= 299
 	}
-	for _, v := range r.ExpectedStatuses {
-		if code == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(r.ExpectedStatuses, code)
 }
 func evaluateBody(ctx context.Context, body []byte, rules CheckRules) error {
 	if err := ctx.Err(); err != nil {

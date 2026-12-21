@@ -49,18 +49,14 @@ func TestWindowsTaskStopEventGracefullyClosesServe(t *testing.T) {
 	}
 	name := windows.StringToUTF16Ptr(`Local\PulseStop.` + token)
 	h, err := windows.OpenEvent(windows.EVENT_MODIFY_STATE, false, name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer windows.CloseHandle(h)
 	var duplicate bytes.Buffer
 	code := runServe(ctx, []string{"-addr", "127.0.0.1:0", "-db", filepath.Join(t.TempDir(), "other.db"), "-windows-stop-event", token}, &duplicate, &duplicate)
 	if code != 1 || !strings.Contains(duplicate.String(), "已存在") {
 		t.Fatalf("duplicate event accepted: %d %q", code, duplicate.String())
 	}
-	if err := windows.SetEvent(h); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, windows.SetEvent(h))
 	select {
 	case <-done:
 		if exitCode != 0 {

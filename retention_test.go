@@ -13,15 +13,12 @@ func TestHistoryExplainsActualAndTheoreticalRetention(t *testing.T) {
 	in := inputFor("http://example.com")
 	in.IntervalSeconds = 60
 	target, err := store.SaveTarget(context.Background(), 0, in)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	first := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
 	last := first.Add(time.Minute)
 	for _, at := range []time.Time{first, last} {
-		if err = store.RecordCheck(context.Background(), target, Result{Kind: "ok"}, at); err != nil {
-			t.Fatal(err)
-		}
+		err = store.RecordCheck(context.Background(), target, Result{Kind: "ok"}, at)
+		requireNoError(t, err)
 	}
 	s, _ := NewScheduler(store, 1, nil)
 	defer s.Stop()
@@ -37,9 +34,8 @@ func TestHistoryExplainsActualAndTheoreticalRetention(t *testing.T) {
 			Latest             *int64 `json:"latest_checked_at"`
 		} `json:"retention"`
 	}
-	if err = json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
+	err = json.Unmarshal(rr.Body.Bytes(), &body)
+	requireNoError(t, err)
 	r := body.Retention
 	if r.MaxRecords != 1000 || r.MaxAgeDays != 30 || r.TheoreticalSeconds != 60000 || r.Records != 2 || r.Earliest == nil || *r.Earliest != first.UnixMilli() || r.Latest == nil || *r.Latest != last.UnixMilli() {
 		t.Fatalf("missing/misleading retention: %s", rr.Body.String())
@@ -51,13 +47,9 @@ func TestRetentionEmptyAndAgeLimit(t *testing.T) {
 	in := inputFor("http://example.com")
 	in.IntervalSeconds = 86400
 	target, err := store.SaveTarget(context.Background(), 0, in)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	r, err := store.Retention(context.Background(), target.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if r.TheoreticalSeconds != 2592000 || r.Records != 0 || r.EarliestCheckedAt != nil || r.LatestCheckedAt != nil {
 		t.Fatalf("%+v", r)
 	}

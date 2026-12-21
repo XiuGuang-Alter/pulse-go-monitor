@@ -71,9 +71,7 @@ func TestServeShutdownCancelsCheckAndPreservesConfiguration(t *testing.T) {
 	}
 	client := &http.Client{Timeout: 2 * time.Second}
 	response, err := client.Get(baseURL + "/api/status")
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	var status struct {
 		Status string `json:"status"`
 	}
@@ -84,13 +82,9 @@ func TestServeShutdownCancelsCheckAndPreservesConfiguration(t *testing.T) {
 	}
 	input := TargetInput{Name: "in-flight shutdown", URL: upstream.URL, IntervalSeconds: 60, TimeoutSeconds: 30, Enabled: true}
 	body, err := json.Marshal(input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	response, err = client.Post(baseURL+"/api/targets", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	response.Body.Close()
 	if response.StatusCode != 201 {
 		t.Fatalf("create status=%d", response.StatusCode)
@@ -120,9 +114,7 @@ func TestServeShutdownCancelsCheckAndPreservesConfiguration(t *testing.T) {
 		t.Fatal("listener still accepts connections after shutdown")
 	}
 	store, err := OpenStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer store.Close()
 	targets, err := store.ListTargets(context.Background())
 	if err != nil || len(targets) != 1 {
@@ -135,14 +127,10 @@ func TestServeShutdownCancelsCheckAndPreservesConfiguration(t *testing.T) {
 
 func TestServeStartupFailures(t *testing.T) {
 	occupied, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer occupied.Close()
 	blocker := filepath.Join(t.TempDir(), "not-a-directory")
-	if err := os.WriteFile(blocker, []byte("keep"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, os.WriteFile(blocker, []byte("keep"), 0600))
 	for _, tc := range []struct {
 		name string
 		args []string

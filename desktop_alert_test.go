@@ -26,20 +26,14 @@ func (n *desktopNotifierStub) close() { n.closed = true }
 func TestDesktopAlertDeliveryKeepsMonitorIndependent(t *testing.T) {
 	ctx := context.Background()
 	store, err := OpenStore(filepath.Join(t.TempDir(), "monitor.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer store.Close()
 	input := TargetInput{Name: "local target", URL: "http://example.invalid/", Enabled: true, IntervalSeconds: 60, TimeoutSeconds: 5}
 	target, err := store.SaveTarget(ctx, 0, input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	checker := func(context.Context, string, time.Duration) Result { return Result{Kind: "timeout"} }
 	scheduler, err := NewScheduler(store, 1, checker)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer scheduler.Stop()
 	started, release := make(chan struct{}), make(chan struct{})
 	notifier := &desktopNotifierStub{sendEvent: func(ctx context.Context, _ desktopAlert) (bool, error) {
@@ -57,9 +51,7 @@ func TestDesktopAlertDeliveryKeepsMonitorIndependent(t *testing.T) {
 	scheduler.emitDesktopAlert = delivery.enqueue
 	check := func() {
 		t.Helper()
-		if err := scheduler.Trigger(target.ID); err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, scheduler.Trigger(target.ID))
 		done := make(chan struct{})
 		go func() { scheduler.wg.Wait(); close(done) }()
 		select {
@@ -108,53 +100,39 @@ func TestDesktopAlertDeliveryKeepsMonitorIndependent(t *testing.T) {
 func TestDesktopAlertsUseCommittedCurrentConfiguration(t *testing.T) {
 	ctx := context.Background()
 	store, err := OpenStore(filepath.Join(t.TempDir(), "monitor.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	t.Cleanup(func() { store.Close() })
 	input := TargetInput{Name: "example", URL: "http://example.invalid/?token=private", Enabled: true, IntervalSeconds: 60, TimeoutSeconds: 5}
 	target, err := store.SaveTarget(ctx, 0, input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	kind := "timeout"
 	var got []desktopAlert
 	scheduler, err := NewScheduler(store, 1, func(context.Context, string, time.Duration) Result {
 		return Result{Kind: kind, Detail: "private error details", URL: input.URL}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	t.Cleanup(scheduler.Stop)
 	scheduler.emitDesktopAlert = func(event desktopAlert) { got = append(got, event) }
 	check := func(config Target) {
 		t.Helper()
-		if err := scheduler.launch(config); err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, scheduler.launch(config))
 		scheduler.wg.Wait()
 	}
 	update := func(enabled bool) Target {
 		t.Helper()
 		input.Enabled = enabled
 		next, err := store.SaveTarget(ctx, target.ID, input)
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, err)
 		return next
 	}
 	check(target) // first failure
-	if _, err := store.db.Exec(`CREATE TRIGGER reject_alert_test BEFORE INSERT ON checks BEGIN SELECT RAISE(ABORT, 'test write failure'); END`); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, store.db, `CREATE TRIGGER reject_alert_test BEFORE INSERT ON checks BEGIN SELECT RAISE(ABORT, 'test write failure'); END`)
 	check(target) // failed write must not be counted
 	if len(got) != 0 {
 		t.Fatalf("a failed write triggered an alert: %+v", got)
 	}
 	delete(scheduler.retryAt, target.ID)
-	if _, err := store.db.Exec(`DROP TRIGGER reject_alert_test`); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, store.db, `DROP TRIGGER reject_alert_test`)
 	paused := update(false)
 	check(target) // stale result can be written to history only
 	check(paused)
@@ -175,9 +153,7 @@ func TestDesktopAlertsUseCommittedCurrentConfiguration(t *testing.T) {
 	}
 	kind = "timeout"
 	check(current)
-	if err := store.DeleteTarget(ctx, current.ID); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, store.DeleteTarget(ctx, current.ID))
 	check(current)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("deleted result triggered an alert: %+v", got)

@@ -15,9 +15,7 @@ func TestAlertEventsAPI(t *testing.T) {
 	ctx := context.Background()
 	target, _ := s.SaveTarget(ctx, 0, inputFor("http://example.invalid/?secret=token"))
 	scheduler, err := NewScheduler(s, 1, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer scheduler.Stop()
 	eventCheck(t, s, target, "timeout", "run", false)
 	eventCheck(t, s, target, "timeout", "run", false)

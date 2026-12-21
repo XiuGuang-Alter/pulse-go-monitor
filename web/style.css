@@ -956,9 +956,7 @@ input[type="checkbox"] {
     font-size: 11px;
     min-width: 0;
   }
-  .targets-table td:first-child {
-    grid-column: 1/-1;
-  }
+  .targets-table td:first-child,
   .targets-table td:last-child {
     grid-column: 1/-1;
   }

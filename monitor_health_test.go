@@ -11,18 +11,14 @@ func TestMonitorWriteFailureAndRecovery(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 	target, err := store.SaveTarget(ctx, 0, inputFor("http://example.com"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	s, _ := NewScheduler(store, 1, func(context.Context, string, time.Duration) Result {
 		return Result{Kind: "http_error", StatusCode: 500}
 	})
 	defer s.Stop()
-	if _, err = store.db.Exec(`CREATE TRIGGER fail_write BEFORE INSERT ON checks BEGIN SELECT RAISE(FAIL, 'write denied'); END`); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, store.db, `CREATE TRIGGER fail_write BEFORE INSERT ON checks BEGIN SELECT RAISE(FAIL, 'write denied'); END`)
 	s.scheduleDue()
-	await(t, func() bool { return len(s.RunningIDs()) == 0 })
+	await(t, func() bool { return s.RunningCount() == 0 })
 	h := s.Health(time.Now())
 	if h.State != "degraded" || h.SuccessfulWrites != 0 || h.AffectedTargets != 1 {
 		t.Fatalf("write failure hidden: %+v", h)
@@ -32,7 +28,7 @@ func TestMonitorWriteFailureAndRecovery(t *testing.T) {
 	delete(s.retryAt, target.ID)
 	s.mu.Unlock()
 	s.scheduleDue()
-	await(t, func() bool { return len(s.RunningIDs()) == 0 })
+	await(t, func() bool { return s.RunningCount() == 0 })
 	h = s.Health(time.Now())
 	if h.State != "healthy" || h.SuccessfulWrites != 1 {
 		t.Fatalf("HTTP500 is valid collection: %+v", h)
@@ -87,19 +83,13 @@ func TestMonitorFailuresAreIsolatedAndCountersReset(t *testing.T) {
 	ctx := context.Background()
 	bad, _ := store.SaveTarget(ctx, 0, inputFor("http://example.com/bad"))
 	good, _ := store.SaveTarget(ctx, 0, inputFor("http://example.com/good"))
-	if _, err := store.db.Exec(`CREATE TRIGGER fail_one BEFORE INSERT ON checks WHEN NEW.target_id=1 BEGIN SELECT RAISE(FAIL, 'write denied'); END`); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, store.db, `CREATE TRIGGER fail_one BEFORE INSERT ON checks WHEN NEW.target_id=1 BEGIN SELECT RAISE(FAIL, 'write denied'); END`)
 	s, _ := NewScheduler(store, 1, func(context.Context, string, time.Duration) Result { return Result{Kind: "ok"} })
 	defer s.Stop()
-	if err := s.Trigger(bad.ID); err != nil {
-		t.Fatal(err)
-	}
-	await(t, func() bool { return len(s.RunningIDs()) == 0 })
-	if err := s.Trigger(good.ID); err != nil {
-		t.Fatal(err)
-	}
-	await(t, func() bool { return len(s.RunningIDs()) == 0 })
+	requireNoError(t, s.Trigger(bad.ID))
+	await(t, func() bool { return s.RunningCount() == 0 })
+	requireNoError(t, s.Trigger(good.ID))
+	await(t, func() bool { return s.RunningCount() == 0 })
 	s.scheduleDue()
 	h := s.Health(time.Now())
 	if h.State != "degraded" || h.AffectedTargets != 1 || h.SuccessfulWrites != 1 {
@@ -126,16 +116,12 @@ func TestMonitorReadFailureRecovers(t *testing.T) {
 	store := testStore(t)
 	s, _ := NewScheduler(store, 1, nil)
 	defer s.Stop()
-	if _, err := store.db.Exec(`ALTER TABLE targets RENAME TO unavailable_targets`); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, store.db, `ALTER TABLE targets RENAME TO unavailable_targets`)
 	s.scheduleDue()
 	if h := s.Health(time.Now()); h.State != "degraded" || h.Reason != "storage_read_failed" {
 		t.Fatalf("read failure hidden: %+v", h)
 	}
-	if _, err := store.db.Exec(`ALTER TABLE unavailable_targets RENAME TO targets`); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, store.db, `ALTER TABLE unavailable_targets RENAME TO targets`)
 	s.mu.Lock()
 	s.readRetryAt = time.Time{}
 	s.mu.Unlock()

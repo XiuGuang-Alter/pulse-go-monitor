@@ -25,21 +25,16 @@ func TestConsoleSignalHelper(t *testing.T) {
 	if os.Getenv("PULSE_SIGNAL_HELPER") != "1" {
 		return
 	}
-	if err := prepareConsole(); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, prepareConsole())
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt)
 	defer signal.Stop(signals)
 	command := exec.Command(os.Getenv("PULSE_SIGNAL_EXE"), "serve", "-addr", "127.0.0.1:0", "-db", os.Getenv("PULSE_SIGNAL_DB"))
 	output, err := command.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	command.Stderr = os.Stderr
-	if err = command.Start(); err != nil {
-		t.Fatal(err)
-	}
+	err = command.Start()
+	requireNoError(t, err)
 	defer command.Process.Kill()
 	fmt.Printf("CHILD %d\n", command.Process.Pid)
 	scanner := bufio.NewScanner(output)
@@ -55,12 +50,10 @@ func TestConsoleSignalHelper(t *testing.T) {
 		for scanner.Scan() {
 		}
 	}()
-	if _, err = bufio.NewReader(os.Stdin).ReadString('\n'); err != nil {
-		t.Fatal(err)
-	}
-	if err = interruptChild(command.Process); err != nil {
-		t.Fatal(err)
-	}
+	_, err = bufio.NewReader(os.Stdin).ReadString('\n')
+	requireNoError(t, err)
+	err = interruptChild(command.Process)
+	requireNoError(t, err)
 	select {
 	case <-signals:
 		fmt.Fprintln(os.Stderr, "helper received interrupt")
@@ -71,9 +64,7 @@ func TestConsoleSignalHelper(t *testing.T) {
 	go func() { done <- command.Wait() }()
 	select {
 	case err = <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, err)
 	case <-time.After(10 * time.Second):
 		t.Fatal("child ignored interrupt")
 	}
@@ -105,26 +96,19 @@ func TestRealProcessInterrupt(t *testing.T) {
 	defer upstream.Close()
 	defer close(unblock)
 	testExe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	dbPath := filepath.Join(directory, "monitor.db")
 	helper := exec.Command(testExe, "-test.run=^TestConsoleSignalHelper$")
 	helper.Env = append(os.Environ(), "PULSE_SIGNAL_HELPER=1", "PULSE_SIGNAL_EXE="+exe, "PULSE_SIGNAL_DB="+dbPath)
 	isolateConsole(helper)
 	output, err := helper.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	input, err := helper.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	var stderr bytes.Buffer
 	helper.Stderr = &stderr
-	if err = helper.Start(); err != nil {
-		t.Fatal(err)
-	}
+	err = helper.Start()
+	requireNoError(t, err)
 	done := make(chan error, 1)
 	go func() { done <- helper.Wait() }()
 	var child *os.Process
@@ -169,9 +153,7 @@ func TestRealProcessInterrupt(t *testing.T) {
 	inputTarget := TargetInput{Name: "signal test", URL: upstream.URL, IntervalSeconds: 60, TimeoutSeconds: 30, Enabled: true}
 	body, _ := json.Marshal(inputTarget)
 	response, err := client.Post(base+"/api/targets", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	response.Body.Close()
 	if response.StatusCode != 201 {
 		t.Fatal(response.StatusCode)
@@ -181,9 +163,8 @@ func TestRealProcessInterrupt(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("upstream not reached")
 	}
-	if _, err = input.Write([]byte("\n")); err != nil {
-		t.Fatal(err)
-	}
+	_, err = input.Write([]byte("\n"))
+	requireNoError(t, err)
 	select {
 	case err = <-done:
 		if err != nil {
@@ -207,9 +188,7 @@ func TestRealProcessInterrupt(t *testing.T) {
 		t.Fatal("listener leaked")
 	}
 	store, err := OpenStore(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer store.Close()
 	targets, err := store.ListTargets(context.Background())
 	if err != nil || len(targets) != 1 || !sameTargetInput(targets[0].TargetInput, inputTarget) || targets[0].Stats.Samples != 0 {

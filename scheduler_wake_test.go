@@ -65,9 +65,7 @@ func TestSchedulerConfigurationWake(t *testing.T) {
 func TestSchedulerStorageFailureBackoff(t *testing.T) {
 	store := testStore(t)
 	store.SaveTarget(context.Background(), 0, inputFor("http://example.com"))
-	if _, err := store.db.Exec(`CREATE TRIGGER reject_check BEFORE INSERT ON checks BEGIN SELECT RAISE(ABORT,'test write failure'); END`); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, store.db, `CREATE TRIGGER reject_check BEFORE INSERT ON checks BEGIN SELECT RAISE(ABORT,'test write failure'); END`)
 	var calls atomic.Int32
 	s, _ := NewScheduler(store, 1, func(context.Context, string, time.Duration) Result { calls.Add(1); return Result{Kind: "ok"} })
 	s.pollInterval = 10 * time.Millisecond
@@ -78,8 +76,6 @@ func TestSchedulerStorageFailureBackoff(t *testing.T) {
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("failed writes retried without backoff: %d", got)
 	}
-	if _, err := store.db.Exec("DROP TRIGGER reject_check"); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, store.db, "DROP TRIGGER reject_check")
 	await(t, func() bool { return calls.Load() >= 2 })
 }

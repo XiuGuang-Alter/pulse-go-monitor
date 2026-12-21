@@ -36,25 +36,22 @@ func jsonResponse(w http.ResponseWriter, status int, data any) {
 	json.NewEncoder(w).Encode(data)
 }
 func apiError(w http.ResponseWriter, err error) {
-	status := 500
-	message := "服务暂时无法完成请求，请查看服务日志"
+	var status int
 	switch {
 	case errors.Is(err, ErrNotFound):
-		status = 404
-		message = err.Error()
+		status = http.StatusNotFound
 	case errors.Is(err, ErrValidation), errors.Is(err, ErrLimit):
-		status = 400
-		message = err.Error()
+		status = http.StatusBadRequest
 	case errors.Is(err, ErrBusy):
-		status = 409
-		message = err.Error()
+		status = http.StatusConflict
 	case errors.Is(err, ErrStopped):
-		status = 503
-		message = err.Error()
+		status = http.StatusServiceUnavailable
 	default:
 		log.Printf("API内部错误（%T）", err)
+		status = http.StatusInternalServerError
+		err = errors.New("服务暂时无法完成请求，请查看服务日志")
 	}
-	jsonResponse(w, status, map[string]string{"error": message})
+	jsonResponse(w, status, map[string]string{"error": err.Error()})
 }
 func decodeInput(w http.ResponseWriter, r *http.Request) (TargetInput, error) {
 	var in TargetInput
@@ -70,19 +67,41 @@ func decodeInput(w http.ResponseWriter, r *http.Request) (TargetInput, error) {
 	}
 	return in, nil
 }
-func pathID(r *http.Request) (int64, error) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		return 0, ErrValidation
+func withID(next func(http.ResponseWriter, *http.Request, int64)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			apiError(w, ErrValidation)
+			return
+		}
+		next(w, r, id)
 	}
-	return id, nil
+}
+
+func (a *App) saveTarget(w http.ResponseWriter, r *http.Request, id int64) {
+	in, err := decodeInput(w, r)
+	if err != nil {
+		apiError(w, err)
+		return
+	}
+	target, err := a.store.SaveTarget(r.Context(), id, in)
+	if err != nil {
+		apiError(w, err)
+		return
+	}
+	status := http.StatusOK
+	if id == 0 {
+		status = http.StatusCreated
+	}
+	jsonResponse(w, status, targetForDisplay(target))
+	a.scheduler.Notify()
 }
 
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/events", a.alertEvents)
 	mux.HandleFunc("GET /api/incidents", a.incidentHistory)
-	mux.HandleFunc("GET /api/incidents/{id}/checks", a.incidentChecks)
+	mux.HandleFunc("GET /api/incidents/{id}/checks", withID(a.incidentChecks))
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), storeOperationTimeout)
 		defer cancel()
@@ -92,7 +111,7 @@ func (a *App) Handler() http.Handler {
 		}
 		var memory runtime.MemStats
 		runtime.ReadMemStats(&memory)
-		jsonResponse(w, 200, map[string]any{"monitor_health": a.scheduler.Health(time.Now()), "status": "ok", "started_at": a.startedAt.UnixMilli(), "server_time": time.Now().UnixMilli(), "running": len(a.scheduler.RunningIDs()), "concurrency": cap(a.scheduler.slots), "heap_alloc_bytes": memory.HeapAlloc, "goroutines": runtime.NumGoroutine()})
+		jsonResponse(w, 200, map[string]any{"monitor_health": a.scheduler.Health(time.Now()), "status": "ok", "started_at": a.startedAt.UnixMilli(), "server_time": time.Now().UnixMilli(), "running": a.scheduler.RunningCount(), "concurrency": a.scheduler.concurrency, "heap_alloc_bytes": memory.HeapAlloc, "goroutines": runtime.NumGoroutine()})
 	})
 	mux.HandleFunc("GET /api/targets", func(w http.ResponseWriter, r *http.Request) {
 		targets, err := a.store.ListTargets(r.Context())
@@ -102,93 +121,50 @@ func (a *App) Handler() http.Handler {
 		}
 		running := a.scheduler.RunningTimes()
 		now := time.Now()
-		for i := range targets {
-			targets[i].RunningSince = running[targets[i].ID].StartedAt
-			targets[i].RunningDeadline = running[targets[i].ID].Deadline
-			targets[i].Running = targets[i].RunningSince > 0
-			freshness := targetFreshness(targets[i], now)
-			targets[i].Freshness = &freshness
-		}
 		display := make([]displayTarget, 0, len(targets))
 		for _, target := range targets {
+			run := running[target.ID]
+			target.RunningSince = run.StartedAt
+			target.RunningDeadline = run.Deadline
+			target.Running = run.StartedAt > 0
+			freshness := targetFreshness(target, now)
+			target.Freshness = &freshness
 			display = append(display, targetForDisplay(target))
 		}
 		jsonResponse(w, 200, display)
 	})
 	mux.HandleFunc("POST /api/targets", func(w http.ResponseWriter, r *http.Request) {
-		in, err := decodeInput(w, r)
-		if err != nil {
-			apiError(w, err)
-			return
-		}
-		target, err := a.store.SaveTarget(r.Context(), 0, in)
-		if err != nil {
-			apiError(w, err)
-			return
-		}
-		jsonResponse(w, 201, targetForDisplay(target))
-		a.scheduler.Notify()
+		a.saveTarget(w, r, 0)
 	})
-	mux.HandleFunc("PUT /api/targets/{id}", func(w http.ResponseWriter, r *http.Request) {
-		id, err := pathID(r)
-		if err != nil {
-			apiError(w, err)
-			return
-		}
-		in, err := decodeInput(w, r)
-		if err != nil {
-			apiError(w, err)
-			return
-		}
-		target, err := a.store.SaveTarget(r.Context(), id, in)
-		if err != nil {
-			apiError(w, err)
-			return
-		}
-		jsonResponse(w, 200, targetForDisplay(target))
-		a.scheduler.Notify()
-	})
-	mux.HandleFunc("DELETE /api/targets/{id}", func(w http.ResponseWriter, r *http.Request) {
-		id, err := pathID(r)
-		if err != nil {
-			apiError(w, err)
-			return
-		}
-		if err = a.store.DeleteTarget(r.Context(), id); err != nil {
+	mux.HandleFunc("PUT /api/targets/{id}", withID(a.saveTarget))
+	mux.HandleFunc("DELETE /api/targets/{id}", withID(func(w http.ResponseWriter, r *http.Request, id int64) {
+		if err := a.store.DeleteTarget(r.Context(), id); err != nil {
 			apiError(w, err)
 			return
 		}
 		w.WriteHeader(204)
 		a.scheduler.Notify()
-	})
-	mux.HandleFunc("POST /api/targets/{id}/check", func(w http.ResponseWriter, r *http.Request) {
-		id, err := pathID(r)
-		if err != nil {
-			apiError(w, err)
-			return
-		}
-		if err = a.scheduler.Trigger(id); err != nil {
+	}))
+	mux.HandleFunc("POST /api/targets/{id}/check", withID(func(w http.ResponseWriter, r *http.Request, id int64) {
+		if err := a.scheduler.Trigger(id); err != nil {
 			apiError(w, err)
 			return
 		}
 		jsonResponse(w, 202, map[string]string{"message": "检查已开始"})
-	})
-	mux.HandleFunc("GET /api/targets/{id}/checks", func(w http.ResponseWriter, r *http.Request) {
-		id, err := pathID(r)
-		if err != nil {
-			apiError(w, err)
-			return
-		}
+	}))
+	mux.HandleFunc("GET /api/targets/{id}/checks", withID(func(w http.ResponseWriter, r *http.Request, id int64) {
+		query := r.URL.Query()
+		var err error
 		limit := 50
 		var before int64
-		if value := r.URL.Query().Get("limit"); value != "" {
+		if value := query.Get("limit"); value != "" {
 			limit, err = strconv.Atoi(value)
 			if err != nil {
 				apiError(w, ErrValidation)
 				return
 			}
 		}
-		if value := r.URL.Query().Get("before_id"); value != "" {
+		if value := query.Get("before_id"); value != "" {
 			before, err = strconv.ParseInt(value, 10, 64)
 			if err != nil {
 				apiError(w, ErrValidation)
@@ -218,13 +194,9 @@ func (a *App) Handler() http.Handler {
 			return
 		}
 		jsonResponse(w, 200, map[string]any{"retention": retention, "items": records, "next_before_id": next, "error_categories": categories, "category_scope": "retained_checks"})
-	})
-	mux.HandleFunc("GET /api/targets/{id}/daily", func(w http.ResponseWriter, r *http.Request) {
-		id, err := pathID(r)
-		if err != nil {
-			apiError(w, err)
-			return
-		}
+	}))
+	mux.HandleFunc("GET /api/targets/{id}/daily", withID(func(w http.ResponseWriter, r *http.Request, id int64) {
+		var err error
 		days := 30
 		if raw := r.URL.Query().Get("days"); raw != "" {
 			days, err = strconv.Atoi(raw)
@@ -239,7 +211,7 @@ func (a *App) Handler() http.Handler {
 			return
 		}
 		jsonResponse(w, 200, data)
-	})
+	}))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(w, 404, map[string]string{"error": "接口不存在"})
 	})

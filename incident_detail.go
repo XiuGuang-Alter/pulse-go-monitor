@@ -45,7 +45,7 @@ func (s *Store) incidentDetail(ctx context.Context, id int64, now time.Time) (in
 	var recovery *int64
 	err = tx.QueryRowContext(ctx, `SELECT id,target_name,config_version,status,started_at,confirmed_at,
 		last_failure_at,recovered_at,closed_at,failure_count,target_id,first_failure_check_id,last_failure_check_id,recovery_check_id
-		FROM incidents WHERE id=? AND (closed_at IS NULL OR closed_at>=?)`, id, now.Add(-incidentRetention).UnixMilli()).Scan(
+		FROM incidents WHERE id=? AND (closed_at IS NULL OR closed_at>=?)`, id, now.Add(-retentionWindow).UnixMilli()).Scan(
 		&detail.ID, &detail.TargetName, &detail.ConfigVersion, &detail.Status, &detail.StartedAt, &detail.ConfirmedAt,
 		&detail.LastFailureAt, &detail.RecoveredAt, &detail.ClosedAt, &detail.Total, &targetID, &first, &last, &recovery)
 	if err != nil {
@@ -62,7 +62,7 @@ func (s *Store) incidentDetail(ctx context.Context, id int64, now time.Time) (in
 	rows, err := tx.QueryContext(ctx, `SELECT id,checked_at,kind,status_code,coalesce(error_category,''),detail
 		FROM checks WHERE target_id=? AND config_version=? AND checked_at>=?
 		AND ((id BETWEEN ? AND ? AND kind<>'ok') OR (id=? AND kind='ok')) ORDER BY id`,
-		targetID, detail.ConfigVersion, now.Add(-30*24*time.Hour).UnixMilli(), first, last, recovery)
+		targetID, detail.ConfigVersion, now.Add(-retentionWindow).UnixMilli(), first, last, recovery)
 	if err != nil {
 		return incidentDetail{}, err
 	}
@@ -85,12 +85,7 @@ func (s *Store) incidentDetail(ctx context.Context, id int64, now time.Time) (in
 	return detail, tx.Commit()
 }
 
-func (a *App) incidentChecks(w http.ResponseWriter, r *http.Request) {
-	id, err := pathID(r)
-	if err != nil {
-		apiError(w, err)
-		return
-	}
+func (a *App) incidentChecks(w http.ResponseWriter, r *http.Request, id int64) {
 	ctx, cancel := context.WithTimeout(r.Context(), storeOperationTimeout)
 	defer cancel()
 	detail, err := a.store.incidentDetail(ctx, id, time.Now())

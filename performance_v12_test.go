@@ -19,9 +19,7 @@ type m4Categories interface {
 func m4Fixture(tb testing.TB) (*Store, Target) {
 	tb.Helper()
 	s, err := OpenStore(filepath.Join(tb.TempDir(), "synthetic-m4.db"))
-	if err != nil {
-		tb.Fatal(err)
-	}
+	requireNoError(tb, err)
 	tb.Cleanup(func() {
 		if err := s.Close(); err != nil {
 			tb.Error(err)
@@ -31,22 +29,16 @@ func m4Fixture(tb testing.TB) (*Store, Target) {
 	var first Target
 	for id := 1; id <= 100; id++ {
 		target, err := s.SaveTarget(ctx, 0, TargetInput{Name: fmt.Sprint("synthetic-", id), URL: "http://127.0.0.1/synthetic", IntervalSeconds: 86400, TimeoutSeconds: 5, Enabled: false})
-		if err != nil {
-			tb.Fatal(err)
-		}
+		requireNoError(tb, err)
 		if id == 1 {
 			first = target
 		}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		tb.Fatal(err)
-	}
+	requireNoError(tb, err)
 	defer tx.Rollback()
 	insert, err := tx.Prepare(`INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at,total_duration_ms,config_version,rules_snapshot) VALUES(?,?,?,?,?,?,?, ?,50,1,'{}')`)
-	if err != nil {
-		tb.Fatal(err)
-	}
+	requireNoError(tb, err)
 	defer insert.Close()
 	kinds := []string{"ok", "http_error", "timeout", "assertion_failed", "request_error"}
 	statuses := []int{200, 503, 0, 200, 0}
@@ -77,9 +69,7 @@ func m4Fixture(tb testing.TB) (*Store, Target) {
 			}
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		tb.Fatal(err)
-	}
+	requireNoError(tb, tx.Commit())
 	// The same legacy NULL rows exist in both versions. v1.2 infers categories
 	// structurally (request_error -> unknown); no invented baseline category API.
 	return s, first
@@ -138,9 +128,7 @@ func BenchmarkM4(b *testing.B) {
 		}
 	})
 	scheduler, err := NewScheduler(s, 4, Check)
-	if err != nil {
-		b.Fatal(err)
-	}
+	requireNoError(b, err)
 	defer scheduler.Stop()
 	handler := NewApp(s, scheduler).Handler()
 	for _, endpoint := range []struct{ name, route string }{
@@ -163,9 +151,7 @@ func BenchmarkM4(b *testing.B) {
 		for n := 0; n < b.N; n++ {
 			kinds := []string{"ok", "http_error", "timeout", "assertion_failed", "request_error"}
 			statuses := []int{200, 503, 0, 200, 0}
-			if err := s.RecordCheck(ctx, target, Result{URL: target.URL, Kind: kinds[n%5], StatusCode: statuses[n%5], Duration: 50 * time.Millisecond, Detail: "synthetic write"}, time.Now()); err != nil {
-				b.Fatal(err)
-			}
+			requireNoError(b, s.RecordCheck(ctx, target, Result{URL: target.URL, Kind: kinds[n%5], StatusCode: statuses[n%5], Duration: 50 * time.Millisecond, Detail: "synthetic write"}, time.Now()))
 		}
 	})
 }
@@ -186,9 +172,7 @@ func TestM4QueryPlans(t *testing.T) {
 	for _, query := range queries {
 		t.Log(query.name + ": " + query.sql)
 		rows, err := s.db.Query("EXPLAIN QUERY PLAN " + query.sql)
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, err)
 		for rows.Next() {
 			var id, parent, unused int
 			var detail string
@@ -200,8 +184,6 @@ func TestM4QueryPlans(t *testing.T) {
 		}
 		err = rows.Err()
 		rows.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, err)
 	}
 }

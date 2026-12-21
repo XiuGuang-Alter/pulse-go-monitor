@@ -105,9 +105,7 @@ func TestCheckNetworkCategoriesAndSafeDetail(t *testing.T) {
 // internet connectivity is involved; removing errors.As(DNSError) breaks this.
 func TestCheckControlledDNSCategory(t *testing.T) {
 	dns, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer dns.Close()
 	done := make(chan struct{})
 	go func() {

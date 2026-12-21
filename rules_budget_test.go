@@ -47,9 +47,7 @@ func TestRuleBudgetsAtAndBeyondBoundary(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			raw, err := json.Marshal(tc.rules)
-			if err != nil {
-				t.Fatal(err)
-			}
+			requireNoError(t, err)
 			_, err = parseRules(raw)
 			if (err == nil) != tc.valid {
 				t.Fatalf("valid=%v error=%v", tc.valid, err)

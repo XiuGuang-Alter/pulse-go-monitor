@@ -23,7 +23,7 @@ func (s *Scheduler) Health(now time.Time) MonitorHealth {
 	defer s.mu.Unlock()
 	h := MonitorHealth{State: "healthy", InstanceID: s.instanceID, ObservedAt: now.UnixMilli(), LastScanAt: s.lastScanAt, LastWriteAt: s.lastWriteAt, SuccessfulWrites: s.successfulWrites, ConsecutiveErrors: s.readFailures}
 	for id, n := range s.writeFailures {
-		if s.enabledIDs[id] || s.running[id] {
+		if _, running := s.running[id]; s.enabledIDs[id] || running {
 			h.AffectedTargets++
 			h.ConsecutiveErrors += n
 		}

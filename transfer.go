@@ -6,12 +6,12 @@ import (
 	"database/sql"
 	"encoding/csv"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,7 +45,13 @@ type ImportReport struct {
 // ExportConfiguration never opens a maintenance source through OpenStore: that
 // path migrates schemas and prunes records. A read transaction pins one snapshot.
 func ExportConfiguration(ctx context.Context, source, dest string, full bool) error {
-	db, version, err := openMaintenanceSource(ctx, source)
+	return withExportSnapshot(ctx, source, func(tx *sql.Tx, version int) error {
+		return exportTargets(ctx, tx, version, dest, full)
+	})
+}
+
+func withExportSnapshot(ctx context.Context, source string, export func(*sql.Tx, int) error) error {
+	db, _, err := openMaintenanceSource(ctx, source)
 	if err != nil {
 		return err
 	}
@@ -55,13 +61,18 @@ func ExportConfiguration(ctx context.Context, source, dest string, full bool) er
 		return err
 	}
 	defer tx.Rollback()
-	// Re-read the schema version inside the same snapshot as the configurations.
+	// Pin the schema version and exported data to the same snapshot.
+	var version int
 	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
 	if version < 1 || version > currentSchemaVersion {
 		return fmt.Errorf("不支持数据库版本（支持1–%d）", currentSchemaVersion)
 	}
+	return export(tx, version)
+}
+
+func exportTargets(ctx context.Context, tx *sql.Tx, version int, dest string, full bool) error {
 	rulesColumn := "'{}'"
 	if version >= 3 {
 		rulesColumn = "rules"
@@ -128,13 +139,11 @@ func ImportConfiguration(ctx context.Context, input, dest string, keepEnabled, d
 	for i := range targets {
 		if targets[i].Enabled {
 			report.SourceEnabled++
+			targets[i].Enabled = keepEnabled
 		}
-		if !keepEnabled {
-			targets[i].Enabled = false
-		}
-		if targets[i].Enabled {
-			report.EnabledTargets++
-		}
+	}
+	if keepEnabled {
+		report.EnabledTargets = report.SourceEnabled
 	}
 	if dryRun {
 		return report, nil
@@ -264,11 +273,6 @@ func parseConfiguration(ctx context.Context, raw []byte) ([]TargetInput, error) 
 		if err = validateTarget(&in); err != nil {
 			return nil, fmt.Errorf("目标%d：%w", i+1, err)
 		}
-		rules, e := parseRules(in.Rules)
-		if e != nil {
-			return nil, e
-		}
-		in.Rules, _ = json.Marshal(rules)
 		normalized, _ := json.Marshal(in)
 		if seen[string(normalized)] {
 			return nil, fmt.Errorf("%w：目标%d与前面的规范化配置完全重复", ErrValidation, i+1)
@@ -357,14 +361,7 @@ func configurationKnownFields(value any) bool {
 
 func configurationKeys(object map[string]any, names ...string) bool {
 	for key := range object {
-		found := false
-		for _, name := range names {
-			if key == name {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !slices.Contains(names, key) {
 			return false
 		}
 	}
@@ -379,11 +376,7 @@ func importConfigurationTargets(ctx context.Context, db *sql.DB, targets []Targe
 	defer tx.Rollback()
 	now := time.Now().UnixMilli()
 	for _, in := range targets {
-		rules := in.Rules
-		if len(rules) == 0 {
-			rules = json.RawMessage(`{}`)
-		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO targets(name,url,interval_seconds,timeout_seconds,enabled,created_at,next_check_at,rules) VALUES(?,?,?,?,?,?,?,?)`, in.Name, in.URL, in.IntervalSeconds, in.TimeoutSeconds, in.Enabled, now, now, string(rules)); err != nil {
+		if _, err = insertTarget(ctx, tx, in, now); err != nil {
 			return err
 		}
 	}
@@ -411,30 +404,17 @@ func ExportHistory(ctx context.Context, source, dest string, targetID int64, fro
 	if targetID < 1 || !from.Before(to) || (format != "json" && format != "csv") {
 		return fmt.Errorf("%w：需现存目标、开始早于结束的时间范围以及json/csv格式", ErrValidation)
 	}
-	db, version, err := openMaintenanceSource(ctx, source)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return err
-	}
-	if version < 1 || version > currentSchemaVersion {
-		return fmt.Errorf("不支持数据库版本（支持1–%d）", currentSchemaVersion)
-	}
-	var exists int
-	if err = tx.QueryRowContext(ctx, "SELECT 1 FROM targets WHERE id=?", targetID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	} else if err != nil {
+	return withExportSnapshot(ctx, source, func(tx *sql.Tx, version int) error {
+		return exportChecks(ctx, tx, version, dest, targetID, from, to, format)
+	})
+}
+
+func exportChecks(ctx context.Context, tx *sql.Tx, version int, dest string, targetID int64, from, to time.Time, format string) error {
+	if err := requireTarget(ctx, tx, targetID); err != nil {
 		return err
 	}
 	observed := time.Now().UTC()
-	cutoff := observed.Add(-30 * 24 * time.Hour)
+	cutoff := observed.Add(-retentionWindow)
 	meta := historyExportMetadata{GeneratedAt: observed, TargetID: targetID, RangeFromUTC: from.UTC(), RangeToUTC: to.UTC(), RetentionCutoffUTC: cutoff, TimeBasis: "checked_at", RangeBounds: "[from,to)", RetainedDataOnly: true, Complete30Days: false, Redacted: true, DurationUnit: "milliseconds", Notice: "仅导出仍保留且在滚动30天内的明细；每目标最多1000条，不代表完整30日，不支持导回为监测事实"}
 	columns := `id,target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at,`
 	if version >= 3 {
@@ -522,19 +502,16 @@ func writeHistoryCSV(ctx context.Context, w io.Writer, rows *sql.Rows, meta hist
 			return err
 		}
 		r = safeCheck(r)
-		total, version, snapshot := "", "", ""
+		total, version := "", ""
 		if r.TotalDurationMS != nil {
 			total = strconv.FormatFloat(*r.TotalDurationMS, 'g', -1, 64)
 		}
 		if r.ConfigVersion != nil {
 			version = strconv.FormatInt(*r.ConfigVersion, 10)
 		}
-		if r.RulesSnapshot != nil {
-			snapshot = string(r.RulesSnapshot)
-		}
 		values := append([]string{}, prefix...)
 		values[0] = "check"
-		values = append(values, strconv.FormatInt(r.ID, 10), strconv.FormatInt(r.TargetID, 10), csvSafeText(r.InputURL), csvSafeText(r.FinalURL), strconv.Itoa(r.StatusCode), strconv.FormatFloat(r.DurationMS, 'g', -1, 64), csvSafeText(r.Kind), csvSafeText(r.ErrorCategory), csvSafeText(r.Detail), strconv.FormatInt(r.CheckedAt, 10), csvSafeText(time.UnixMilli(r.CheckedAt).UTC().Format(time.RFC3339Nano)), total, version, csvSafeText(snapshot))
+		values = append(values, strconv.FormatInt(r.ID, 10), strconv.FormatInt(r.TargetID, 10), csvSafeText(r.InputURL), csvSafeText(r.FinalURL), strconv.Itoa(r.StatusCode), strconv.FormatFloat(r.DurationMS, 'g', -1, 64), csvSafeText(r.Kind), csvSafeText(r.ErrorCategory), csvSafeText(r.Detail), strconv.FormatInt(r.CheckedAt, 10), csvSafeText(time.UnixMilli(r.CheckedAt).UTC().Format(time.RFC3339Nano)), total, version, csvSafeText(string(r.RulesSnapshot)))
 		for i := 0; i < len(prefix); i++ {
 			values[i] = csvSafeText(values[i])
 		}

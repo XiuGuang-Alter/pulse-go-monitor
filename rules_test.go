@@ -29,15 +29,15 @@ func TestRuleBodyEvaluation(t *testing.T) {
 		{`{"a/b":{"~":[false]}}`, "/a~1b/~0/0", `false`, true},
 		{`[1]`, "/01", `1`, false}, {`{"n":9007199254740993}`, "/n", `9007199254740992`, false},
 		{`{"n":1.0}`, "/n", `1`, true}, {`1000`, "", `1e3`, true},
+		{`-0.01250`, "", `-125e-4`, true}, {`1e-1000`, "", `0`, false},
+		{`1.23e+1000`, "", `123e998`, true}, {`[true]`, "", `true`, false},
 		{`{"n":1,"n":2}`, "/n", `2`, false}, {`{"n":"1"}`, "/n", `1`, false},
 		{strings.Repeat("[", 65) + `0` + strings.Repeat("]", 65), "/0", `0`, false},
 		{`{"n":1e1001}`, "/n", `1`, false}, {`{"n":1} {}`, "/n", `1`, false},
 	}
 	for _, tc := range cases {
 		rules, err := parseRules(json.RawMessage(`{"json_equals":[{"pointer":` + mustJSON(tc.pointer) + `,"equals":` + tc.value + `}]} `))
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, err)
 		err = evaluateBody(context.Background(), []byte(tc.body), rules)
 		if (err == nil) != tc.ok {
 			t.Errorf("body=%s path=%s got%v", tc.body, tc.pointer, err)

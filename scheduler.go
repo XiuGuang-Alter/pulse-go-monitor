@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"sync"
 	"time"
 )
@@ -13,15 +14,13 @@ import (
 type Checker func(context.Context, string, time.Duration) Result
 
 type Scheduler struct {
-	runningSince            map[int64]int64
-	runningDeadlines        map[int64]int64
 	store                   *Store
 	checker                 Checker
 	ctx                     context.Context
 	cancel                  context.CancelFunc
-	slots                   chan struct{}
+	concurrency             int
 	mu                      sync.Mutex
-	running                 map[int64]bool
+	running                 map[int64]RunningSnapshot
 	started, stopping       bool
 	wg                      sync.WaitGroup
 	stopOnce                sync.Once
@@ -51,7 +50,13 @@ func NewScheduler(store *Store, concurrency int, checker Checker) (*Scheduler, e
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Scheduler{runningSince: map[int64]int64{}, runningDeadlines: map[int64]int64{}, createdAt: time.Now(), instanceID: fmt.Sprintf("%x", rand.Text()), writeFailures: map[int64]int{}, enabledIDs: map[int64]bool{}, store: store, checker: checker, ctx: ctx, cancel: cancel, slots: make(chan struct{}, concurrency), running: map[int64]bool{}, pollInterval: 250 * time.Millisecond, wake: make(chan struct{}, 1), retryAt: map[int64]time.Time{}, ready: make(chan struct{})}, nil
+	return &Scheduler{
+		store: store, checker: checker, ctx: ctx, cancel: cancel,
+		createdAt: time.Now(), instanceID: fmt.Sprintf("%x", rand.Text()),
+		concurrency: concurrency, running: map[int64]RunningSnapshot{},
+		writeFailures: map[int64]int{}, enabledIDs: map[int64]bool{}, retryAt: map[int64]time.Time{},
+		pollInterval: 250 * time.Millisecond, wake: make(chan struct{}, 1), ready: make(chan struct{}),
+	}, nil
 }
 func (s *Scheduler) Notify() {
 	select {
@@ -148,7 +153,7 @@ func (s *Scheduler) scheduleDue() {
 			}
 			continue
 		}
-		if err != nil || !current.Enabled || current.NextCheckAt > time.Now().UnixMilli() {
+		if !current.Enabled || current.NextCheckAt > time.Now().UnixMilli() {
 			continue
 		}
 		s.launch(current)
@@ -179,29 +184,21 @@ func (s *Scheduler) launch(target Target) error {
 	if s.stopping {
 		return ErrStopped
 	}
-	if s.running[target.ID] {
+	// Admission and removal both hold mu. Each running target occupies one slot.
+	if _, busy := s.running[target.ID]; busy || len(s.running) >= s.concurrency || time.Now().Before(s.retryAt[target.ID]) {
 		return ErrBusy
 	}
-	if time.Now().Before(s.retryAt[target.ID]) {
-		return ErrBusy
+	start := time.Now().UnixMilli()
+	s.running[target.ID] = RunningSnapshot{
+		StartedAt: start,
+		Deadline:  start + int64(target.TimeoutSeconds)*1000 + freshnessGrace.Milliseconds(),
 	}
-	select {
-	case s.slots <- struct{}{}:
-	default:
-		return ErrBusy
-	}
-	s.running[target.ID] = true
-	s.runningSince[target.ID] = time.Now().UnixMilli()
-	s.runningDeadlines[target.ID] = s.runningSince[target.ID] + int64(target.TimeoutSeconds)*1000 + freshnessGrace.Milliseconds()
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		defer func() {
 			s.mu.Lock()
 			delete(s.running, target.ID)
-			delete(s.runningSince, target.ID)
-			delete(s.runningDeadlines, target.ID)
-			<-s.slots
 			s.mu.Unlock()
 			s.Notify()
 		}()
@@ -251,15 +248,12 @@ func (s *Scheduler) launch(target Target) error {
 	}()
 	return nil
 }
-func (s *Scheduler) RunningIDs() map[int64]bool {
+func (s *Scheduler) RunningCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make(map[int64]bool, len(s.running))
-	for id := range s.running {
-		out[id] = true
-	}
-	return out
+	return len(s.running)
 }
+
 func (s *Scheduler) Stop() {
 	s.stopOnce.Do(func() {
 		s.mu.Lock()
@@ -280,9 +274,5 @@ type RunningSnapshot struct{ StartedAt, Deadline int64 }
 func (s *Scheduler) RunningTimes() map[int64]RunningSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make(map[int64]RunningSnapshot, len(s.runningSince))
-	for id, at := range s.runningSince {
-		out[id] = RunningSnapshot{StartedAt: at, Deadline: s.runningDeadlines[id]}
-	}
-	return out
+	return maps.Clone(s.running)
 }

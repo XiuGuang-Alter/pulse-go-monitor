@@ -10,31 +10,23 @@ import (
 
 func BenchmarkDaily30Days(b *testing.B) {
 	s, err := OpenStore(filepath.Join(b.TempDir(), "daily.db"))
-	if err != nil {
-		b.Fatal(err)
-	}
+	requireNoError(b, err)
 	defer s.Close()
 	for i := 0; i < 100; i++ {
-		if _, err = s.SaveTarget(context.Background(), 0, TargetInput{Name: fmt.Sprint(i), URL: "http://127.0.0.1/synthetic", IntervalSeconds: 60, TimeoutSeconds: 1}); err != nil {
-			b.Fatal(err)
-		}
+		_, err = s.SaveTarget(context.Background(), 0, TargetInput{Name: fmt.Sprint(i), URL: "http://127.0.0.1/synthetic", IntervalSeconds: 60, TimeoutSeconds: 1})
+		requireNoError(b, err)
 	}
 	tx, err := s.db.Begin()
-	if err != nil {
-		b.Fatal(err)
-	}
+	requireNoError(b, err)
 	defer tx.Rollback()
 	for id := 1; id <= 100; id++ {
 		for day := 0; day < 30; day++ {
 			_, err = tx.Exec("INSERT INTO daily_summaries VALUES(?,?,1000,900,50000,50,0)", id, utcDay(time.Now()).AddDate(0, 0, -day).Format("2006-01-02"))
-			if err != nil {
-				b.Fatal(err)
-			}
+			requireNoError(b, err)
 		}
 	}
-	if err = tx.Commit(); err != nil {
-		b.Fatal(err)
-	}
+	err = tx.Commit()
+	requireNoError(b, err)
 	b.ResetTimer()
 	for n := 0; n < b.N; n++ {
 		result, err := s.Daily(context.Background(), 1, 30)
@@ -55,21 +47,16 @@ func TestPerformanceQueryPlans(t *testing.T) {
 	for _, query := range queries {
 		t.Log(query)
 		rows, err := s.db.Query("EXPLAIN QUERY PLAN " + query)
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, err)
 		for rows.Next() {
 			var id, parent, unused int
 			var detail string
-			if err = rows.Scan(&id, &parent, &unused, &detail); err != nil {
-				t.Fatal(err)
-			}
+			err = rows.Scan(&id, &parent, &unused, &detail)
+			requireNoError(t, err)
 			t.Log(detail)
 		}
 		err = rows.Err()
 		rows.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, err)
 	}
 }

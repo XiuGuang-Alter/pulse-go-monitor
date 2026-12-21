@@ -119,7 +119,7 @@ func recordAlertTx(ctx context.Context, tx *sql.Tx, target Target, result Result
 	} else if err = recoverIncident(ctx, tx, incidentID.Int64, event, now); err != nil {
 		return nil, err
 	}
-	cutoff := now.Add(-30 * 24 * time.Hour).UnixMilli()
+	cutoff := now.Add(-retentionWindow).UnixMilli()
 	_, err = tx.ExecContext(ctx, `DELETE FROM alert_events WHERE target_id=? AND (occurred_at<? OR id NOT IN (SELECT id FROM alert_events WHERE target_id=? AND occurred_at>=? ORDER BY id DESC LIMIT 1000))`, target.ID, cutoff, target.ID, cutoff)
 	return event, err
 }
@@ -164,7 +164,7 @@ func (s *Store) claimAlertEvent(ctx context.Context, event desktopAlert) (bool, 
 	defer tx.Rollback()
 	updated, err := tx.ExecContext(ctx, `UPDATE alert_events SET notification_status='sending',notification_reason=''
  WHERE id=? AND target_id=? AND config_version=? AND notification_status='queued' AND occurred_at>=?
- AND EXISTS(SELECT 1 FROM targets WHERE id=? AND enabled=1 AND version=?)`, event.eventID, event.targetID, event.version, time.Now().Add(-30*24*time.Hour).UnixMilli(), event.targetID, event.version)
+ AND EXISTS(SELECT 1 FROM targets WHERE id=? AND enabled=1 AND version=?)`, event.eventID, event.targetID, event.version, time.Now().Add(-retentionWindow).UnixMilli(), event.targetID, event.version)
 	if err != nil {
 		return false, err
 	}
@@ -187,14 +187,10 @@ func (s *Store) finishAlertEvent(ctx context.Context, id int64, status, reason s
 }
 
 func safeEventCategory(category string) string {
-	switch category {
-	case "":
-		return ""
-	case "dns", "connection", "tls", "timeout", "http_4xx", "http_5xx", "http_other", "body_read", "body_too_large", "assertion", "input", "unknown":
+	if _, ok := categoryLabels[category]; ok || category == "" {
 		return category
-	default:
-		return "unknown"
 	}
+	return "unknown"
 }
 
 func (s *Store) AlertEvents(ctx context.Context, targetID int64, limit int, before int64) ([]AlertEvent, error) {
@@ -206,7 +202,7 @@ func (s *Store) AlertEvents(ctx context.Context, targetID int64, limit int, befo
 			return nil, err
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+eventColumns+` FROM alert_events WHERE (?=0 OR target_id=?) AND occurred_at>=? AND (?=0 OR id<?) ORDER BY id DESC LIMIT ?`, targetID, targetID, time.Now().Add(-30*24*time.Hour).UnixMilli(), before, before, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+eventColumns+` FROM alert_events WHERE (?=0 OR target_id=?) AND occurred_at>=? AND (?=0 OR id<?) ORDER BY id DESC LIMIT ?`, targetID, targetID, time.Now().Add(-retentionWindow).UnixMilli(), before, before, limit)
 	if err != nil {
 		return nil, err
 	}

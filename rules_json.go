@@ -80,48 +80,23 @@ func numberRat(n json.Number) (*big.Rat, error) {
 	if len(text) > 256 {
 		return nil, ErrValidation
 	}
-	exponent := 0
 	if idx := strings.IndexAny(text, "eE"); idx >= 0 {
 		v, err := strconv.Atoi(text[idx+1:])
 		if err != nil || v > 1000 || v < -1000 {
 			return nil, ErrValidation
 		}
-		exponent = v
-		text = text[:idx]
 	}
-	if idx := strings.IndexByte(text, '.'); idx >= 0 {
-		exponent -= len(text) - idx - 1
-		text = text[:idx] + text[idx+1:]
-	}
-	numerator, ok := new(big.Int).SetString(text, 10)
+	// The JSON decoder has checked the syntax. Keep exact decimal precision.
+	value, ok := new(big.Rat).SetString(text)
 	if !ok {
 		return nil, ErrValidation
 	}
-	denominator := big.NewInt(1)
-	if exponent != 0 {
-		size := exponent
-		if size < 0 {
-			size = -size
-		}
-		power := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(size)), nil)
-		if exponent > 0 {
-			numerator.Mul(numerator, power)
-		} else {
-			denominator = power
-		}
-	}
-	return new(big.Rat).SetFrac(numerator, denominator), nil
+	return value, nil
 }
 func scalarEqual(a, b any) bool {
 	switch expected := b.(type) {
-	case nil:
-		return a == nil
-	case string:
-		actual, ok := a.(string)
-		return ok && actual == expected
-	case bool:
-		actual, ok := a.(bool)
-		return ok && actual == expected
+	case nil, string, bool:
+		return a == b
 	case json.Number:
 		actual, ok := a.(json.Number)
 		if !ok {

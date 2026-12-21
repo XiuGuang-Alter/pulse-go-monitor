@@ -13,17 +13,11 @@ func TestIncidentAPIAndRetention(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	current, err := s.SaveTarget(ctx, 0, inputFor("http://example.invalid/?token=private"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	other, err := s.SaveTarget(ctx, 0, inputFor("http://example.invalid/other"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	scheduler, err := NewScheduler(s, 1, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer scheduler.Stop()
 	start := time.Now().Add(-31 * 24 * time.Hour)
 	saveIncidentSample(t, s, current, "timeout", scheduler.instanceID, start)
@@ -74,19 +68,14 @@ func TestIncidentAPIAndRetention(t *testing.T) {
 	 INSERT INTO incidents(target_id,target_name,config_version,session,status,started_at,confirmed_at,last_failure_at,
 	 first_failure_check_id,last_failure_check_id,fault_event_id,error_category,failure_count,closed_at)
 	 SELECT ?, 'fixture',1,'fixture','interrupted',1,2,2,1,2,1,'timeout',2,? FROM n`, current.ID, now.UnixMilli())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = pruneIncidents(ctx, s.db, 0, now); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
+	err = pruneIncidents(ctx, s.db, 0, now)
+	requireNoError(t, err)
 	var count int
 	if err = s.db.QueryRow("SELECT COUNT(*) FROM incidents WHERE target_id=?", current.ID).Scan(&count); err != nil || count != 1001 {
 		t.Fatalf("retention %d %v", count, err)
 	}
-	if _, err = s.db.Exec("UPDATE incidents SET closed_at=? WHERE closed_at IS NOT NULL", start.UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, s.db, "UPDATE incidents SET closed_at=? WHERE closed_at IS NOT NULL", start.UnixMilli())
 	if rows := read(""); len(rows) != 1 || rows[0].Status != "active" {
 		t.Fatalf("expired closed rows visible %+v", rows)
 	}
@@ -107,18 +96,14 @@ func incidentSample(t *testing.T, s *Store, target Target, kind, session string,
 func saveIncidentSample(t *testing.T, s *Store, target Target, kind, session string, at time.Time) *AlertEvent {
 	t.Helper()
 	event, err := incidentSample(t, s, target, kind, session, at)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	return event
 }
 
 func incidentList(t *testing.T, s *Store) []Incident {
 	t.Helper()
 	rows, err := s.Incidents(context.Background(), 0, "", 50, 0, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	return rows
 }
 
@@ -126,9 +111,7 @@ func TestIncidentLifecycle(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	target, err := s.SaveTarget(ctx, 0, inputFor("http://example.invalid/?token=private"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	start := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
 	write := func(kind string, minute int) *AlertEvent {
 		return saveIncidentSample(t, s, target, kind, "run", start.Add(time.Duration(minute)*time.Minute))
@@ -154,9 +137,7 @@ func TestIncidentLifecycle(t *testing.T) {
 		active.ObservedDurationMS == nil || *active.ObservedDurationMS != 120000 || active.RecoveryDurationMS != nil {
 		t.Fatalf("active %+v", active)
 	}
-	if _, err = s.db.Exec("DELETE FROM checks; DELETE FROM alert_events"); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, s.db, "DELETE FROM checks; DELETE FROM alert_events")
 	recovery := write("ok", 6)
 	write("ok", 7)
 	rows = incidentList(t, s)
@@ -175,16 +156,12 @@ func TestIncidentRollbackAndInterrupt(t *testing.T) {
 	ctx := context.Background()
 	in := inputFor("http://example.invalid/")
 	target, err := s.SaveTarget(ctx, 0, in)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	start := time.Now().Add(-time.Minute)
 	saveIncidentSample(t, s, target, "timeout", "a", start)
 	exec := func(query string) {
 		t.Helper()
-		if _, err := s.db.Exec(query); err != nil {
-			t.Fatal(err)
-		}
+		execTestSQL(t, s.db, query)
 	}
 	exec(`CREATE TRIGGER reject_incident BEFORE INSERT ON incidents BEGIN SELECT RAISE(ABORT,'test'); END`)
 	if event, err := incidentSample(t, s, target, "timeout", "a", start.Add(time.Second)); err == nil || event != nil {
@@ -211,9 +188,7 @@ func TestIncidentRollbackAndInterrupt(t *testing.T) {
 	}
 	exec("DROP TRIGGER reject_close")
 	paused, err := s.SaveTarget(ctx, target.ID, in)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	saveIncidentSample(t, s, target, "ok", "a", start.Add(4*time.Second))
 	saveIncidentSample(t, s, paused, "timeout", "a", start.Add(5*time.Second))
 	rows := incidentList(t, s)
@@ -229,13 +204,9 @@ func TestIncidentShutdownAndRestart(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	target, err := s.SaveTarget(ctx, 0, inputFor("http://example.invalid/"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	a, err := NewScheduler(s, 1, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	saveIncidentSample(t, s, target, "timeout", a.instanceID, time.Now())
 	saveIncidentSample(t, s, target, "timeout", a.instanceID, time.Now())
 	a.Stop()
@@ -245,9 +216,7 @@ func TestIncidentShutdownAndRestart(t *testing.T) {
 	saveIncidentSample(t, s, target, "timeout", "terminated", time.Now())
 	saveIncidentSample(t, s, target, "timeout", "terminated", time.Now())
 	b, err := NewScheduler(s, 1, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer b.Stop()
 	saveIncidentSample(t, s, target, "ok", b.instanceID, time.Now())
 	rows := incidentList(t, s)
@@ -264,27 +233,20 @@ func TestIncidentShutdownLetsInProgressSaveCommit(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	target, err := s.SaveTarget(ctx, 0, inputFor("http://example.invalid/"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	scheduler, err := NewScheduler(s, 1, func(context.Context, string, time.Duration) Result {
 		return Result{Kind: "ok"}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer scheduler.Stop()
 	saveIncidentSample(t, s, target, "timeout", scheduler.instanceID, time.Now())
 	saveIncidentSample(t, s, target, "timeout", scheduler.instanceID, time.Now())
 	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer tx.Rollback()
 	waiters := s.db.Stats().WaitCount
-	if err = scheduler.launch(target); err != nil {
-		t.Fatal(err)
-	}
+	err = scheduler.launch(target)
+	requireNoError(t, err)
 	await(t, func() bool { return s.db.Stats().WaitCount > waiters })
 	stopped := make(chan struct{})
 	go func() {
@@ -292,9 +254,8 @@ func TestIncidentShutdownLetsInProgressSaveCommit(t *testing.T) {
 		close(stopped)
 	}()
 	<-scheduler.ctx.Done()
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	err = tx.Commit()
+	requireNoError(t, err)
 	select {
 	case <-stopped:
 	case <-time.After(6 * time.Second):

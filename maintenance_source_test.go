@@ -25,9 +25,7 @@ func TestMaintenanceNewPathAndOutput(t *testing.T) {
 	dest := filepath.Join(dir, "new.db")
 	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
 		p := dest + suffix
-		if err := os.WriteFile(p, []byte("original"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, os.WriteFile(p, []byte("original"), 0600))
 		if err := validateNewDatabasePath(dest); err == nil {
 			t.Fatal("accepted existing", suffix)
 		}
@@ -40,9 +38,7 @@ func TestMaintenanceNewPathAndOutput(t *testing.T) {
 	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("partial output published", err)
 	}
-	if err := writeNewOutput(context.Background(), dest, func(w io.Writer) error { _, err := io.WriteString(w, "first"); return err }); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, writeNewOutput(context.Background(), dest, func(w io.Writer) error { _, err := io.WriteString(w, "first"); return err }))
 	if err := writeNewOutput(context.Background(), dest, func(w io.Writer) error { _, err := io.WriteString(w, "second"); return err }); err == nil {
 		t.Fatal("overwrote output")
 	}
@@ -74,9 +70,7 @@ func TestMaintenancePublishNoClobber(t *testing.T) {
 func TestMaintenanceSourceIsReadOnlyAndDoesNotMigrate(t *testing.T) {
 	source, writer := backupFixture(t, 1, false)
 	db, version, err := openMaintenanceSource(context.Background(), source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer db.Close()
 	if version != 1 {
 		t.Fatal("schema migrated", version)
@@ -155,8 +149,6 @@ func TestMaintenanceRejectsSymlinksIncludingDanglingSidecars(t *testing.T) {
 				t.Fatal("source symlink accepted")
 			}
 		}
-		if err := os.Remove(link); err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, os.Remove(link))
 	}
 }

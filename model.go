@@ -62,6 +62,7 @@ type CheckRecord struct {
 	RulesSnapshot   json.RawMessage `json:"rules_snapshot"`
 }
 
+// validateTarget also normalizes fields for storage and duplicate detection.
 func validateTarget(in *TargetInput) error {
 	in.Name = strings.TrimSpace(in.Name)
 	in.URL = strings.TrimSpace(in.URL)
@@ -87,8 +88,10 @@ func validateTarget(in *TargetInput) error {
 	if in.TimeoutSeconds < 1 || in.TimeoutSeconds > 30 {
 		return fmt.Errorf("%w：超时范围为1–30秒", ErrValidation)
 	}
-	if _, err := parseRules(in.Rules); err != nil {
+	rules, err := parseRules(in.Rules)
+	if err != nil {
 		return err
 	}
-	return nil
+	in.Rules, err = json.Marshal(rules)
+	return err
 }

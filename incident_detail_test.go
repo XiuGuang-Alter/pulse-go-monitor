@@ -28,25 +28,17 @@ func TestIncidentDetailSnapshot(t *testing.T) {
 	s := testStore(t)
 	app := NewApp(s, nil).Handler()
 	target, err := s.SaveTarget(ctx, 0, inputFor("http://a.invalid/?token=private"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	other, err := s.SaveTarget(ctx, 0, inputFor("http://b.invalid"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	old := target
 	target, err = s.SaveTarget(ctx, target.ID, target.TargetInput)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	now := time.Now()
 	write := func(target Target, kind string, status int) {
 		t.Helper()
 		_, err := s.recordCheck(ctx, target, Result{Kind: kind, StatusCode: status, Detail: "private"}, now, &alertCheckOptions{session: "fixture", completedAt: now})
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, err)
 	}
 	write(target, "http_error", 503)
 	write(other, "timeout", 0)
@@ -65,9 +57,7 @@ func TestIncidentDetailSnapshot(t *testing.T) {
 			Total, Retained, Cleared int
 			Items                    []CheckRecord
 		}
-		if err := json.Unmarshal(body, &detail); err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, json.Unmarshal(body, &detail))
 		if detail.Status != status || detail.Total != total || detail.Retained != kept || detail.Cleared != total-kept || detail.Items == nil || len(detail.Items) != kept {
 			t.Fatalf("bad snapshot: %s", body)
 		}
@@ -83,33 +73,25 @@ func TestIncidentDetailSnapshot(t *testing.T) {
 	write(target, "ok", 200)
 	write(target, "timeout", 0)
 	write(target, "timeout", 0)
-	if err = s.stopIncidents(ctx, "fixture"); err != nil {
-		t.Fatal(err)
-	}
+	err = s.stopIncidents(ctx, "fixture")
+	requireNoError(t, err)
 	items = check("1", "recovered", 4, 4)
 	if items[3].ID != 6 || items[3].Kind != "ok" || items[3].Detail != safeDetail("ok", 200) {
 		t.Fatalf("wrong recovery %+v", items)
 	}
 	check("2", "interrupted", 2, 2)
-	if _, err = s.db.Exec("UPDATE checks SET checked_at=? WHERE id IN (1,4)", now.Add(-31*24*time.Hour).UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, s.db, "UPDATE checks SET checked_at=? WHERE id IN (1,4)", now.Add(-31*24*time.Hour).UnixMilli())
 	check("1", "recovered", 4, 2)
-	if _, err = s.db.Exec("DELETE FROM checks WHERE target_id=?", target.ID); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, s.db, "DELETE FROM checks WHERE target_id=?", target.ID)
 	check("1", "recovered", 4, 0)
 	var version int
 	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 6 {
 		t.Fatalf("schema %d, %v", version, err)
 	}
-	if _, err = s.db.Exec("UPDATE incidents SET closed_at=? WHERE id=1", now.Add(-31*24*time.Hour).UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, s.db, "UPDATE incidents SET closed_at=? WHERE id=1", now.Add(-31*24*time.Hour).UnixMilli())
 	readIncidentDetail(t, app, "1", 404)
-	if err = s.DeleteTarget(ctx, target.ID); err != nil {
-		t.Fatal(err)
-	}
+	err = s.DeleteTarget(ctx, target.ID)
+	requireNoError(t, err)
 	readIncidentDetail(t, app, "2", 404)
 	for _, bad := range []string{"0", "-1", "abc", "18446744073709551616"} {
 		readIncidentDetail(t, app, bad, 400)
@@ -120,9 +102,7 @@ func TestIncidentDetailThousandCheckLimit(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	target, err := s.SaveTarget(ctx, 0, inputFor("http://a.invalid"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	now := time.Now()
 	saveIncidentSample(t, s, target, "timeout", "fixture", now)
 	saveIncidentSample(t, s, target, "timeout", "fixture", now)
@@ -132,17 +112,14 @@ func TestIncidentDetailThousandCheckLimit(t *testing.T) {
 	SELECT ?,?, '', '',0,1,'timeout','',? FROM n`, target.ID, target.Version, now.UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.db.Exec("UPDATE incidents SET failure_count=1001,last_failure_check_id=(SELECT max(id) FROM checks)"); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, s.db, "UPDATE incidents SET failure_count=1001,last_failure_check_id=(SELECT max(id) FROM checks)")
 	saveIncidentSample(t, s, target, "ok", "fixture", now)
 	var result struct {
 		Total, Retained, Cleared int
 		Items                    []CheckRecord
 	}
-	if err = json.Unmarshal(readIncidentDetail(t, NewApp(s, nil).Handler(), "1", 200), &result); err != nil {
-		t.Fatal(err)
-	}
+	err = json.Unmarshal(readIncidentDetail(t, NewApp(s, nil).Handler(), "1", 200), &result)
+	requireNoError(t, err)
 	if result.Total != 1002 || result.Retained != 1000 || result.Cleared != 2 || len(result.Items) != 1000 ||
 		result.Items[0].ID != 3 || result.Items[999].ID != 1002 || result.Items[999].Kind != "ok" {
 		t.Fatalf("bad retained range, total=%d retained=%d cleared=%d", result.Total, result.Retained, result.Cleared)

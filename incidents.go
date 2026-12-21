@@ -29,8 +29,6 @@ CREATE INDEX incidents_target_id ON incidents(target_id,id DESC);
 CREATE INDEX incidents_expiry ON incidents(closed_at) WHERE closed_at IS NOT NULL;
 CREATE INDEX incidents_closed ON incidents(target_id,closed_at DESC,id DESC) WHERE closed_at IS NOT NULL;`
 
-const incidentRetention = 30 * 24 * time.Hour
-
 type Incident struct {
 	ID                  int64  `json:"id"`
 	TargetID            int64  `json:"target_id"`
@@ -114,12 +112,12 @@ type incidentExecutor interface {
 }
 
 func pruneExpiredIncidents(ctx context.Context, db incidentExecutor, now time.Time) error {
-	_, err := db.ExecContext(ctx, "DELETE FROM incidents WHERE closed_at<?", now.Add(-incidentRetention).UnixMilli())
+	_, err := db.ExecContext(ctx, "DELETE FROM incidents WHERE closed_at<?", now.Add(-retentionWindow).UnixMilli())
 	return err
 }
 
 func pruneIncidents(ctx context.Context, db incidentExecutor, targetID int64, now time.Time) error {
-	cutoff := now.Add(-incidentRetention).UnixMilli()
+	cutoff := now.Add(-retentionWindow).UnixMilli()
 	if targetID != 0 {
 		_, err := db.ExecContext(ctx, `DELETE FROM incidents WHERE target_id=? AND closed_at IS NOT NULL
  AND (closed_at<? OR id IN (SELECT id FROM incidents WHERE target_id=? AND closed_at>=?
@@ -151,7 +149,7 @@ func (s *Store) Incidents(ctx context.Context, targetID int64, status string, li
  first_failure_check_id,last_failure_check_id,fault_event_id,error_category,failure_count,
  recovered_at,recovery_check_id,recovery_event_id,closed_at,interrupt_reason,clock_invalid
  FROM incidents WHERE (closed_at IS NULL OR closed_at>=?)`
-	args := []any{observedAt.Add(-incidentRetention).UnixMilli()}
+	args := []any{observedAt.Add(-retentionWindow).UnixMilli()}
 	if targetID != 0 {
 		query += " AND target_id=?"
 		args = append(args, targetID)

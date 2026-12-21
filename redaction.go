@@ -91,9 +91,10 @@ func targetForDisplay(target Target) displayTarget {
 	return displayTarget{Target: target, DisplayURL: redactURL(target.URL)}
 }
 
+var categoryLabels = map[string]string{"dns": "DNS解析", "connection": "连接", "tls": "TLS", "timeout": "超时", "http_4xx": "HTTP 4xx", "http_5xx": "HTTP 5xx", "http_other": "其他HTTP", "body_read": "正文读取", "body_too_large": "正文超限", "assertion": "业务断言", "input": "输入", "unknown": "未知/旧分类"}
+
 func safeCategoryLabel(category string) string {
-	labels := map[string]string{"dns": "DNS解析", "connection": "连接", "tls": "TLS", "timeout": "超时", "http_4xx": "HTTP 4xx", "http_5xx": "HTTP 5xx", "http_other": "其他HTTP", "body_read": "正文读取", "body_too_large": "正文超限", "assertion": "业务断言", "input": "输入", "unknown": "未知/旧分类"}
-	if label, ok := labels[category]; ok {
+	if label, ok := categoryLabels[category]; ok {
 		return label
 	}
 	return "未知"

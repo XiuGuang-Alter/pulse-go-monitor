@@ -14,16 +14,11 @@ import (
 func TestMeasuredZeroTotalDurationIsNotLegacyNull(t *testing.T) {
 	s := testStore(t)
 	target, err := s.SaveTarget(context.Background(), 0, inputFor("http://example.com"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = s.RecordCheck(context.Background(), target, Result{Kind: "ok", durationMeasured: true}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
+	err = s.RecordCheck(context.Background(), target, Result{Kind: "ok", durationMeasured: true}, time.Now())
+	requireNoError(t, err)
 	rows, err := s.History(context.Background(), target.ID, 50, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if rows[0].TotalDurationMS == nil || *rows[0].TotalDurationMS != 0 {
 		t.Fatalf("measured zero became absent: %+v", rows[0])
 	}
@@ -48,9 +43,7 @@ func TestRulesPersistenceAndOldPUT(t *testing.T) {
 	in := inputFor("http://example.com")
 	in.Rules = json.RawMessage(`{"body_contains":"ok"}`)
 	target, err := s.SaveTarget(ctx, 0, in)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	got, _ := s.GetTarget(ctx, target.ID)
 	if !strings.Contains(string(got.Rules), "body_contains") {
 		t.Fatal("rules not saved", got)
@@ -90,9 +83,7 @@ func TestRulesExactValueForEditing(t *testing.T) {
 	in := inputFor("http://example.com")
 	in.Rules = []byte(`{"json_equals":[{"pointer":"/n","equals":9007199254740993}]}`)
 	target, err := s.SaveTarget(context.Background(), 0, in)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if len(target.RuleValuesJSON) != 1 || target.RuleValuesJSON[0] != "9007199254740993" {
 		t.Fatal("exact UI value lost", target.RuleValuesJSON)
 	}
@@ -107,21 +98,16 @@ func TestRulesImmutableInFlightSnapshot(t *testing.T) {
 	in.Enabled = false
 	in.Rules = []byte(`{"json_equals":[{"pointer":"/code","equals":0}]}`)
 	target, err := s.SaveTarget(context.Background(), 0, in)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	scheduler, _ := NewScheduler(s, 1, nil)
 	defer scheduler.Stop()
-	if err = scheduler.Trigger(target.ID); err != nil {
-		t.Fatal(err)
-	}
+	err = scheduler.Trigger(target.ID)
+	requireNoError(t, err)
 	<-started
 	in.Rules = []byte(`{"json_equals":[{"pointer":"/code","equals":1}]}`)
 	updated, err := s.SaveTarget(context.Background(), target.ID, in)
 	close(release)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	await(t, func() bool { rows, _ := s.History(context.Background(), target.ID, 10, 0); return len(rows) == 1 })
 	rows, _ := s.History(context.Background(), target.ID, 10, 0)
 	r := rows[0]

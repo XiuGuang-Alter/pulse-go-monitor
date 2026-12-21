@@ -12,34 +12,23 @@ import (
 func TestReopenRestoresRequiredHistoryIndex(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "index.db")
 	s, err := OpenStore(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.db.Exec("DROP INDEX checks_target_id"); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
+	execTestSQL(t, s.db, "DROP INDEX checks_target_id")
 	s.Close()
 	s, err = OpenStore(file)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer s.Close()
-	if _, err = s.ListTargets(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	_, err = s.ListTargets(context.Background())
+	requireNoError(t, err)
 }
 
 func TestMigrationVersion2AndFuture(t *testing.T) {
 	file := legacyDatabase(t)
 	db, _ := sql.Open("sqlite", file)
-	if _, err := db.Exec(schemaV2 + "INSERT INTO monitor_metadata VALUES('summary_started_at','123');PRAGMA user_version=2;"); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, db, schemaV2+"INSERT INTO monitor_metadata VALUES('summary_started_at','123');PRAGMA user_version=2;")
 	db.Close()
 	s, err := OpenStore(file)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	var v int
 	s.db.QueryRow("PRAGMA user_version").Scan(&v)
 	if v != currentSchemaVersion {
@@ -81,25 +70,17 @@ func legacyDatabase(t *testing.T) string {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "v1.db")
 	db, err := sql.Open("sqlite", file)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer db.Close()
-	if _, err = db.Exec(legacySchema); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, db, legacySchema)
 	now := time.Now().UnixMilli()
-	if _, err = db.Exec(`INSERT INTO targets VALUES(7,'legacy','http://example.com',60,1,0,?,?,4); INSERT INTO checks VALUES(11,7,'http://example.com','http://example.com',200,12,'ok','legacy',?)`, now, now, now); err != nil {
-		t.Fatal(err)
-	}
+	execTestSQL(t, db, `INSERT INTO targets VALUES(7,'legacy','http://example.com',60,1,0,?,?,4); INSERT INTO checks VALUES(11,7,'http://example.com','http://example.com',200,12,'ok','legacy',?)`, now, now, now)
 	return file
 }
 func TestMigrationLegacyAndRollback(t *testing.T) {
 	file := legacyDatabase(t)
 	s, err := OpenStore(file)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer func() { s.Close() }()
 	var version int
 	s.db.QueryRow("PRAGMA user_version").Scan(&version)
@@ -116,9 +97,7 @@ func TestMigrationLegacyAndRollback(t *testing.T) {
 	}
 	s.Close()
 	s, err = OpenStore(file)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer s.Close()
 	daily, _ = s.Daily(context.Background(), 7, 1)
 	if daily.Buckets[0].Samples != 1 {
@@ -155,18 +134,14 @@ func TestDailyRetentionAtomicityAndUTCDays(t *testing.T) {
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	record := func(at time.Time) {
 		t.Helper()
-		if err := s.RecordCheck(ctx, target, Result{Kind: "ok", Duration: 10 * time.Millisecond}, at); err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, s.RecordCheck(ctx, target, Result{Kind: "ok", Duration: 10 * time.Millisecond}, at))
 	}
 	record(today.Add(-time.Millisecond))
 	for i := 0; i < 1002; i++ {
 		record(today.Add(time.Millisecond))
 	}
 	daily, err := s.Daily(ctx, target.ID, 3)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if daily.Timezone != "UTC" || daily.Buckets[0].Availability != nil || daily.Buckets[0].AverageMS != nil || daily.Buckets[1].Samples != 1 || daily.Buckets[2].Samples != 1002 || !daily.Buckets[2].InProgress {
 		t.Fatal(daily)
 	}

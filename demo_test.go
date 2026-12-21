@@ -14,9 +14,7 @@ import (
 func TestDemoLifecycle(t *testing.T) {
 	store := testStore(t)
 	address, cleanup, err := startDemo(store, "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer cleanup()
 	targets, err := store.ListTargets(context.Background())
 	if err != nil || len(targets) != 4 {
@@ -28,9 +26,7 @@ func TestDemoLifecycle(t *testing.T) {
 		}
 	}
 	response, err := http.Get("http://" + address + "/ok")
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	response.Body.Close()
 	if response.StatusCode != 200 {
 		t.Fatal(response.StatusCode)
@@ -45,9 +41,7 @@ func TestDemoLifecycle(t *testing.T) {
 		t.Fatal("demo listener leaked")
 	}
 	_, again, err := startDemo(store, address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer again()
 	targets, err = store.ListTargets(context.Background())
 	if err != nil || len(targets) != 4 {
@@ -58,9 +52,7 @@ func TestDemoLifecycle(t *testing.T) {
 func TestDemoSwitchesOneTargetThroughFailureAndRecovery(t *testing.T) {
 	store := testStore(t)
 	address, cleanup, err := startDemo(store, "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	defer cleanup()
 	base := "http://" + address
 	client := &http.Client{Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -69,14 +61,10 @@ func TestDemoSwitchesOneTargetThroughFailureAndRecovery(t *testing.T) {
 	call := func(method, path, origin string, status int) {
 		t.Helper()
 		r, err := http.NewRequest(method, base+path, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, err)
 		r.Header.Set("Origin", origin)
 		resp, err := client.Do(r)
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireNoError(t, err)
 		defer resp.Body.Close()
 		if resp.StatusCode != status {
 			t.Fatalf("%s %s: got %d, want %d", method, path, resp.StatusCode, status)
@@ -104,13 +92,9 @@ func TestServeRejectsNonLoopbackDemoAddress(t *testing.T) {
 
 func TestDemoStartupFailureReleasesPort(t *testing.T) {
 	store := testStore(t)
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, store.Close())
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	address := listener.Addr().String()
 	listener.Close()
 	if _, cleanup, err := startDemo(store, address); err == nil {

@@ -43,17 +43,14 @@ func TestDisplayDoesNotChangeRequestOrStoredConfiguration(t *testing.T) {
 	raw := upstream.URL + "/?sig=fake-signature&x=a%20b&token=fake-token"
 	store := testStore(t)
 	target, err := store.SaveTarget(context.Background(), 0, inputFor(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	result := Check(context.Background(), raw, time.Second)
 	if got := <-seen; got != "/?sig=fake-signature&x=a%20b&token=fake-token" {
 		t.Fatalf("request changed: %s", got)
 	}
 	result.Detail = "old free text: " + raw
-	if err = store.RecordCheck(context.Background(), target, result, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	err = store.RecordCheck(context.Background(), target, result, time.Now())
+	requireNoError(t, err)
 	s, _ := NewScheduler(store, 1, nil)
 	defer s.Stop()
 	handler := NewApp(store, s).Handler()
@@ -67,9 +64,8 @@ func TestDisplayDoesNotChangeRequestOrStoredConfiguration(t *testing.T) {
 		URL        string `json:"url"`
 		DisplayURL string `json:"display_url"`
 	}
-	if err = json.Unmarshal(rr.Body.Bytes(), &targets); err != nil {
-		t.Fatal(err)
-	}
+	err = json.Unmarshal(rr.Body.Bytes(), &targets)
+	requireNoError(t, err)
 	if len(targets) != 1 || targets[0].URL != raw || strings.Contains(targets[0].DisplayURL, "fake-") || !strings.Contains(targets[0].DisplayURL, "REDACTED") {
 		t.Fatalf("bad target display: %s", rr.Body.String())
 	}
@@ -81,9 +77,8 @@ func TestDisplayDoesNotChangeRequestOrStoredConfiguration(t *testing.T) {
 		Categories map[string]int `json:"error_categories"`
 		Scope      string         `json:"category_scope"`
 	}
-	if err = json.Unmarshal(rr.Body.Bytes(), &history); err != nil {
-		t.Fatal(err)
-	}
+	err = json.Unmarshal(rr.Body.Bytes(), &history)
+	requireNoError(t, err)
 	if history.Categories["http_5xx"] != 1 || history.Scope != "retained_checks" {
 		t.Fatalf("missing retained classification: %s", rr.Body.String())
 	}
