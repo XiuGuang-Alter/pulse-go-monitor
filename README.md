@@ -122,7 +122,7 @@ SQLite使用纯Go驱动，开启外键、WAL和busy_timeout，单连接，网络
 
 - [架构与取舍](docs/架构.md)
 - [测试与验证](docs/测试与验证.md)
-- [v1.7 Windows 和 Ubuntu 验证](https://github.com/XiuGuang-Alter/pulse-go-monitor/actions/runs/44490787136)
+- [Windows 和 Ubuntu 验证记录](https://github.com/XiuGuang-Alter/pulse-go-monitor/actions/workflows/ci.yml)
 - [v1.2 24 小时本地实跑](docs/performance/v1.2/soak/README.md)与[同机性能复核](docs/performance/v1.2/full/README.md)。实跑使用 100 个本地模拟目标，累计写入 842,460 次检查结果。
 - [性能实验与原始数据](docs/performance/README.md)
 - [版本记录](CHANGELOG.md)

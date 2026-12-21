@@ -71,7 +71,7 @@ func BackupDatabase(ctx context.Context, source, dest string) (BackupManifest, e
 	}
 	manifest.FormatVersion = backupFormatVersion
 	manifest.CreatedAt = time.Now().UTC()
-	manifest.AppVersion = "1.6.0"
+	manifest.AppVersion = "1.8.1"
 	manifest.ContainsRawData = true
 	encoded, err := json.Marshal(manifest)
 	if err != nil {
