@@ -27,7 +27,7 @@ async function main(){
  const go=fs.existsSync(bundled)?bundled:'go';
  const env={...process.env,GOCACHE:path.join(root,'.cache/build'),GOTELEMETRY:'off'};if(fs.existsSync(bundled))env.GOPATH=path.join(root,'.cache/gopath');
  const build=spawnSync(go,['build','-trimpath','-ldflags=-s -w','-buildvcs=false','-o',executable,'.'],{cwd:root,stdio:'inherit',env});if(build.status!==0)throw Error('Build failed');
- const sourceFiles=[...fs.readdirSync(root).filter(n=>n.endsWith('.go')&&!n.endsWith('_test.go')), 'go.mod','go.sum',...fs.readdirSync(path.join(root,'web')).map(n=>'web/'+n)].sort();
+ const sourceFiles=[...fs.readdirSync(root).filter(n=>n.endsWith('.go')&&!n.endsWith('_test.go')), 'go.mod','go.sum',...fs.readdirSync(path.join(root,'internal/pulse')).filter(n=>n.endsWith('.go')&&!n.endsWith('_test.go')).map(n=>'internal/pulse/'+n),...fs.readdirSync(path.join(root,'web')).map(n=>'web/'+n)].sort();
  const hash=createHash('sha256');for(const file of sourceFiles){hash.update(file+'\0');hash.update(fs.readFileSync(path.join(root,file)));}
  const sourceHash=hash.digest('hex');
  upstream=http.createServer((req,res)=>{
