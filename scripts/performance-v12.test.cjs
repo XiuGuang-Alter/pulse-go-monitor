@@ -5,7 +5,15 @@ const os=require('node:os');
 const path=require('node:path');
 const {spawnSync}=require('node:child_process');
 const {DatabaseSync}=require('node:sqlite');
-const {median,matrixCases,validateWrites,comparisons,safeOutput,populateStorage,rawCSV,parseGoMeasurements}=require('./performance-v12.cjs');
+const {median,matrixCases,validateWrites,comparisons,safeOutput,populateStorage,rawCSV,parseGoMeasurements,sourceFingerprint}=require('./performance-v12.cjs');
+
+test('product fingerprint covers the entry point, implementation and embedded web files',()=>{
+  const {files}=sourceFingerprint(path.resolve(__dirname,'..'));
+  for(const file of ['main.go','go.mod','go.sum','internal/pulse/scheduler.go','web/assets.go','web/index.html','web/app.js']) {
+    assert.ok(files.includes(file), file);
+  }
+  assert.ok(!files.some(file=>file.endsWith('_test.go')));
+});
 
 test('matrix enumerates exactly 18 unique rounds per version without old samples',()=>{
   const cases=matrixCases();assert.equal(cases.length,18);assert.equal(new Set(cases.map(c=>JSON.stringify(c))).size,18);
