@@ -36,7 +36,7 @@ Linux 从 `/proc`、Windows 通过 PowerShell 7 读取激活前和完成后的 R
 
 二进制 HTTP 测量每个 fixture 包含列表、第一页/后续历史分页、30日汇总和状态接口；各 1 次预热、10 次顺序观测。另 3 次手动检查测真实 50ms HTTP 加调度及写入完成，不能将它称为独立 SQL 写入耗时。候选历史接口包含错误分类汇总，状态接口包含新增 monitor health；v1.1 对应新增功能标 N/A，不编造前后收益。
 
-`performance_v12_test.go` 是可原样复制到 v1.1 `fbfd0be` 的测试 helper。runner 用 `git archive` 导出该基线，复制当前非测试 Go/web/module 文件形成候选快照，并把同一个 helper 复制到两侧。所有原有测试文件从临时快照排除，避免版本专有测试辅助函数混入。默认各执行 `-benchtime=10x -count=3 -benchmem`，测 Store 列表/50条分页/日汇总/RecordCheck、API 列表/历史/日汇总/状态的耗时、B/op 和 allocs/op，并保存查询计划。
+当前基准文件位于 `internal/pulse/performance_v12_test.go`。脚本从 `git archive` 导出 v1.1 基线，复制当前入口、内部实现、网页和 Go 模块文件作为候选快照。两个快照仅保留这份基准测试，旧版副本的包名改为 `main`。二进制对比仍使用 v1.1 和 v1.2，分别校验 schema3 和 schema4。默认各执行 `-benchtime=10x -count=3 -benchmem`，测 Store 列表/50条分页/日汇总/RecordCheck、API 列表/历史/日汇总/状态的耗时、B/op 和 allocs/op，并保存查询计划。
 
 分类 Store 基准通过接口检测能力；v1.1 缺失时明确跳过为 N/A。该 helper 的两侧 fixture 都是相同旧 NULL 分类数据，候选按结构推断分类（request_error 推为 unknown）。二进制 HTTP fixture 则在 schema4 写入显式分类（请求错误为 dns），schema3 没有该列。两种实验的来源与分类语义应在报告中分别列明。
 
