@@ -54,7 +54,7 @@ async function main(){
  const bundled=path.join(root,'.tools/go/bin/go.exe'),go=fs.existsSync(bundled)?bundled:'go';
  const env={...process.env,GOCACHE:path.join(root,'.cache/build'),GOTELEMETRY:'off'};if(fs.existsSync(bundled))env.GOPATH=path.join(root,'.cache/gopath');
  const buildArgs=['build','-trimpath','-ldflags=-s -w','-buildvcs=false','-o',executable,'.'];
- const product=hashFiles([...fs.readdirSync(root).filter(n=>n.endsWith('.go')&&!n.endsWith('_test.go')),'go.mod','go.sum',...tree('web')]);
+ const product=hashFiles([...fs.readdirSync(root).filter(n=>n.endsWith('.go')&&!n.endsWith('_test.go')),'go.mod','go.sum',...tree('internal').filter(n=>n.endsWith('.go')&&!n.endsWith('_test.go')),...tree('web')]);
  const runtime=hashFiles(['scripts/soak.cjs','scripts/soak-health.cjs','scripts/launch-server.cjs']);
  const commit=spawnSync('git',['-c','safe.directory='+root.split(path.sep).join('/'),'rev-parse','HEAD'],{cwd:root,encoding:'utf8',windowsHide:true});if(commit.status!==0)throw Error('Cannot record source commit');
  const goVersion=spawnSync(go,['version'],{cwd:root,encoding:'utf8',windowsHide:true});if(goVersion.status!==0)throw Error('Cannot record Go version');
