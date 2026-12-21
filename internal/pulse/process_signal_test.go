@@ -1,4 +1,4 @@
-package main
+package pulse
 
 import (
 	"bufio"
@@ -87,7 +87,7 @@ func TestRealProcessInterrupt(t *testing.T) {
 		exe += ".exe"
 		goExe += ".exe"
 	}
-	build := exec.Command(goExe, "build", "-buildvcs=false", "-o", exe, ".")
+	build := exec.Command(goExe, "build", "-buildvcs=false", "-o", exe, "../..")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, output)
 	}

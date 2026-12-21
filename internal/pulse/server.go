@@ -1,12 +1,10 @@
-package main
+package pulse
 
 import (
 	"context"
-	"embed"
 	"encoding/json"
 	"errors"
 	"io"
-	"io/fs"
 	"log"
 	"mime"
 	"net"
@@ -15,10 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-)
 
-//go:embed web/*
-var webAssets embed.FS
+	"github.com/XiuGuang-Alter/pulse-go-monitor/web"
+)
 
 type App struct {
 	store     *Store
@@ -189,8 +186,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(w, 404, map[string]string{"error": "接口不存在"})
 	})
-	assets, _ := fs.Sub(webAssets, "web")
-	mux.Handle("/", http.FileServer(http.FS(assets)))
+	mux.Handle("/", http.FileServer(http.FS(web.Assets)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")

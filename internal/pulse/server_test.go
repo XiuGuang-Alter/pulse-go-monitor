@@ -1,4 +1,4 @@
-package main
+package pulse
 
 import (
 	"bytes"
@@ -49,6 +49,9 @@ func TestAPILifecycle(t *testing.T) {
 		if w.Code != 200 {
 			t.Errorf("%s: %d %s", route, w.Code, w.Body.String())
 		}
+	}
+	if w := request("GET", "/assets.go", nil); w.Code != 404 {
+		t.Fatalf("embedded dashboard exposed Go source: %d", w.Code)
 	}
 	changed := inputFor("https://example.com/new")
 	changed.Enabled = false

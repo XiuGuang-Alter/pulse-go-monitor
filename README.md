@@ -29,6 +29,12 @@ Windows用户从 [Releases](https://github.com/XiuGuang-Alter/pulse-go-monitor/r
 - 网页搜索、筛选、历史、趋势图及手机视口布局，每5秒刷新；删除级联清理历史。
 - 200–299通过，跟随重定向；耗时到最终响应头或请求失败，不含完整正文下载。CLI退出码：0通过、1检查失败、2参数错误。
 
+## 源码目录
+
+- [main.go](main.go) 是命令行入口。查看监测流程可从 [调度器](internal/pulse/scheduler.go) 和 [HTTP 检查](internal/pulse/check.go) 开始。
+- [internal/pulse](internal/pulse) 包含 Go 实现和对应测试，[web](web) 存放内嵌控制台。
+- [scripts](scripts) 包含打包、验证和维护脚本，[e2e](e2e) 存放浏览器测试，[docs](docs) 存放使用和设计说明。
+
 ## 从源码运行与验证
 
 安装 `go.mod` 指定的Go版本：

@@ -84,7 +84,7 @@ for (const refreshFails of [false, true]) {
       },
     });
     vm.runInContext(
-      fs.readFileSync(path.join(__dirname, "web/app.js"), "utf8"),
+      fs.readFileSync(path.join(__dirname, "../web/app.js"), "utf8"),
       context,
     );
     vm.runInContext("render=()=>{}; state.editing=1", context);

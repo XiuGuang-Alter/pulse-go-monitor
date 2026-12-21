@@ -1,4 +1,4 @@
-package main
+package pulse
 
 import (
 	"bytes"
@@ -32,7 +32,7 @@ func TestRun(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, errOut bytes.Buffer
-			code := run(tc.args, &out, &errOut)
+			code := Run(tc.args, &out, &errOut)
 			if code != tc.code {
 				t.Fatalf("exit = %d, want %d; out=%s err=%s", code, tc.code, &out, &errOut)
 			}
@@ -62,7 +62,7 @@ func TestRunDefaultTimeout(t *testing.T) {
 	defer close(release)
 	var out, errOut bytes.Buffer
 	start := time.Now()
-	code := run([]string{server.URL}, &out, &errOut)
+	code := Run([]string{server.URL}, &out, &errOut)
 	elapsed := time.Since(start)
 	if code != 1 || !strings.Contains(errOut.String(), "超时") || elapsed < 4500*time.Millisecond || elapsed > 8*time.Second {
 		t.Fatalf("exit=%d elapsed=%s out=%s err=%s, want timeout around 5s", code, elapsed, &out, &errOut)
