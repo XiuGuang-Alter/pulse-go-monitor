@@ -39,7 +39,8 @@ if ($Action -ne 'Start') {
     $session = Get-Content -LiteralPath $sessionPath -Raw | ConvertFrom-Json
     $allowedCache = [IO.Path]::GetFullPath((Join-Path $projectRoot '.cache')) + [IO.Path]::DirectorySeparatorChar
     $monitorPath = [IO.Path]::GetFullPath($session.monitor.path)
-    if (-not $monitorPath.StartsWith($allowedCache, [StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($monitorPath) -ne 'browser-acceptance.exe') {
+    if (-not $monitorPath.StartsWith($allowedCache, [StringComparison]::OrdinalIgnoreCase) -or
+        [IO.Path]::GetFileName($monitorPath) -ne 'browser-acceptance.exe') {
         throw '验收程序路径不属于项目缓存，拒绝操作。'
     }
     if ($Action -eq 'Stop') {
@@ -54,7 +55,13 @@ if ($Action -ne 'Start') {
     $null = Get-OwnedProcess $session.monitor $monitorPath
     $null = Get-OwnedProcess $session.fixture $nodeExe
     Wait-Ready "$base/api/status"
-    $inputBody = @{name = '验收 · 分页样本'; url = "http://127.0.0.1:$($session.fixturePort)/ok"; interval_seconds = 60; timeout_seconds = 1; enabled = $false} | ConvertTo-Json
+    $inputBody = @{
+        name = '验收 · 分页样本'
+        url = "http://127.0.0.1:$($session.fixturePort)/ok"
+        interval_seconds = 60
+        timeout_seconds = 1
+        enabled = $false
+    } | ConvertTo-Json
     $null = Get-OwnedProcess $session.monitor $monitorPath
     $null = Get-OwnedProcess $session.fixture $nodeExe
     $target = Invoke-RestMethod "$base/api/targets" -Method Post -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($inputBody))
@@ -101,14 +108,32 @@ $fixture = $null
 $monitor = $null
 try {
     $fixtureScript = Join-Path $PSScriptRoot 'browser-fixture.mjs'
-    $fixture = Start-Process -FilePath $nodeExe -ArgumentList @(('"' + $fixtureScript + '"'), "$FixturePort") -WindowStyle Hidden -WorkingDirectory $projectRoot -RedirectStandardOutput (Join-Path $directory 'fixture-out.log') -RedirectStandardError (Join-Path $directory 'fixture-err.log') -PassThru
+    $fixture = Start-Process -FilePath $nodeExe `
+        -ArgumentList @(('"' + $fixtureScript + '"'), "$FixturePort") `
+        -WindowStyle Hidden `
+        -WorkingDirectory $projectRoot `
+        -RedirectStandardOutput (Join-Path $directory 'fixture-out.log') `
+        -RedirectStandardError (Join-Path $directory 'fixture-err.log') `
+        -PassThru
     $fixtureRecord = Process-Record $fixture $nodeExe
     Wait-Ready "http://127.0.0.1:$FixturePort/ok"
     $db = Join-Path $directory 'monitor.db'
-    $monitor = Start-Process -FilePath $exe -ArgumentList @('serve', '-addr', "127.0.0.1:$Port", '-db', ('"' + $db + '"')) -WindowStyle Hidden -WorkingDirectory $projectRoot -RedirectStandardOutput (Join-Path $directory 'monitor-out.log') -RedirectStandardError (Join-Path $directory 'monitor-err.log') -PassThru
+    $monitor = Start-Process -FilePath $exe `
+        -ArgumentList @('serve', '-addr', "127.0.0.1:$Port", '-db', ('"' + $db + '"')) `
+        -WindowStyle Hidden `
+        -WorkingDirectory $projectRoot `
+        -RedirectStandardOutput (Join-Path $directory 'monitor-out.log') `
+        -RedirectStandardError (Join-Path $directory 'monitor-err.log') `
+        -PassThru
     $monitorRecord = Process-Record $monitor $exe
     Wait-Ready "http://127.0.0.1:$Port/api/status"
-    [pscustomobject]@{directory = $directory; port = $Port; fixturePort = $FixturePort; monitor = $monitorRecord; fixture = $fixtureRecord} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $sessionPath -Encoding utf8
+    [pscustomobject]@{
+        directory = $directory
+        port = $Port
+        fixturePort = $FixturePort
+        monitor = $monitorRecord
+        fixture = $fixtureRecord
+    } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $sessionPath -Encoding utf8
     Write-Output "验收页面：http://127.0.0.1:$Port；上游：http://127.0.0.1:$FixturePort/ok、/error、/slow、/redirect"
     Write-Output '初始数据库为空。-Action Seed 生成分页样本；-Action Stop 停止本轮进程。'
 } catch {

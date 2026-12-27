@@ -105,7 +105,14 @@ func TestTransferConfigurationValidation(t *testing.T) {
 		t.Fatal("same URL with different rules rejected", err)
 	}
 	base := `{"format_version":1,"generated_at":"2026-11-08T00:00:00Z","redacted":false,"contains_sensitive_data":true,"targets":[]}`
-	for name, text := range map[string]string{"unknown": strings.Replace(base, `"targets":[]`, `"targets":[],"mystery":1`, 1), "version": strings.Replace(base, `"format_version":1`, `"format_version":2`, 1), "duplicate_key": strings.Replace(base, `"redacted":false`, `"redacted":false,"redacted":false`, 1), "missing": `{"format_version":1,"targets":[]}`, "oversize": strings.Repeat(" ", 4*1024*1024+1) + base, "missing_target_field": strings.Replace(base, `"targets":[]`, `"targets":[{"name":"x","url":"https://example.test","interval_seconds":5,"timeout_seconds":1}]`, 1)} {
+	for name, text := range map[string]string{
+		"unknown":              strings.Replace(base, `"targets":[]`, `"targets":[],"mystery":1`, 1),
+		"version":              strings.Replace(base, `"format_version":1`, `"format_version":2`, 1),
+		"duplicate_key":        strings.Replace(base, `"redacted":false`, `"redacted":false,"redacted":false`, 1),
+		"missing":              `{"format_version":1,"targets":[]}`,
+		"oversize":             strings.Repeat(" ", 4*1024*1024+1) + base,
+		"missing_target_field": strings.Replace(base, `"targets":[]`, `"targets":[{"name":"x","url":"https://example.test","interval_seconds":5,"timeout_seconds":1}]`, 1),
+	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "in.json")
 			os.WriteFile(path, []byte(text), 0600)
@@ -141,7 +148,9 @@ func TestTransferImportTransactionRollback(t *testing.T) {
 }
 
 func TestTransferStrictFieldNamesAndPlaceholders(t *testing.T) {
-	base := `{"format_version":1,"generated_at":"2026-11-08T00:00:00Z","redacted":false,"contains_sensitive_data":true,"targets":[{"name":"x","url":"https://example.test","interval_seconds":5,"timeout_seconds":1,"enabled":false,"rules":{}}]}`
+	base := `{"format_version":1,"generated_at":"2026-11-08T00:00:00Z",` +
+		`"redacted":false,"contains_sensitive_data":true,"targets":[` +
+		`{"name":"x","url":"https://example.test","interval_seconds":5,"timeout_seconds":1,"enabled":false,"rules":{}}]}`
 	for name, text := range map[string]string{
 		"envelope_case":                strings.Replace(base, `"redacted"`, `"Redacted"`, 1),
 		"target_case":                  strings.Replace(base, `"name"`, `"Name"`, 1),
@@ -277,11 +286,21 @@ func TestTransferHistoryRangePrecisionAndCSV(t *testing.T) {
 	tx, err := s.db.Begin()
 	requireNoError(t, err)
 	for i := 0; i < 450; i++ {
-		_, err = tx.Exec(`INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at,config_version,rules_snapshot) VALUES(?,?,?,?,?,?,?,?,?,?)`, target.ID, target.URL, target.URL, 200, 1.25, "=danger", "old secret", from.Add(time.Duration(i)*time.Second).UnixMilli(), int64(9007199254740993), `{"json_equals":[{"pointer":"/n","equals":9007199254740993}]}`)
+		_, err = tx.Exec(
+			`INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at,config_version,rules_snapshot)
+			 VALUES(?,?,?,?,?,?,?,?,?,?)`,
+			target.ID, target.URL, target.URL, 200, 1.25, "=danger", "old secret",
+			from.Add(time.Duration(i)*time.Second).UnixMilli(), int64(9007199254740993),
+			`{"json_equals":[{"pointer":"/n","equals":9007199254740993}]}`,
+		)
 		requireNoError(t, err)
 	}
 	for _, at := range []time.Time{from.Add(-time.Millisecond), to, time.Now().Add(-31 * 24 * time.Hour)} {
-		_, err = tx.Exec(`INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at) VALUES(?,?,?,?,?,?,?,?)`, target.ID, target.URL, target.URL, 500, 2, "http_error", "secret", at.UnixMilli())
+		_, err = tx.Exec(
+			`INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at)
+			 VALUES(?,?,?,?,?,?,?,?)`,
+			target.ID, target.URL, target.URL, 500, 2, "http_error", "secret", at.UnixMilli(),
+		)
 		requireNoError(t, err)
 	}
 	err = tx.Commit()
@@ -296,7 +315,12 @@ func TestTransferHistoryRangePrecisionAndCSV(t *testing.T) {
 	}
 	err = json.Unmarshal(raw, &data)
 	requireNoError(t, err)
-	if len(data.Checks) != 450 || data.Checks[0].CheckedAt != from.UnixMilli() || data.Checks[0].TotalDurationMS != nil || data.Checks[0].ConfigVersion == nil || *data.Checks[0].ConfigVersion != 9007199254740993 || data.Metadata["retained_data_only"] != true {
+	if len(data.Checks) != 450 ||
+		data.Checks[0].CheckedAt != from.UnixMilli() ||
+		data.Checks[0].TotalDurationMS != nil ||
+		data.Checks[0].ConfigVersion == nil ||
+		*data.Checks[0].ConfigVersion != 9007199254740993 ||
+		data.Metadata["retained_data_only"] != true {
 		t.Fatalf("history count=%d metadata=%v", len(data.Checks), data.Metadata)
 	}
 	if strings.Contains(string(raw), "fake-secret") || strings.Contains(string(raw), "old secret") {
@@ -329,7 +353,11 @@ func TestTransferHistoryRangePrecisionAndCSV(t *testing.T) {
 	for i, name := range records[0] {
 		indexes[name] = i
 	}
-	if records[1][indexes["record_type"]] != "metadata" || records[1][indexes["id"]] != "" || records[2][indexes["kind"]] != "'=danger" || records[2][indexes["config_version"]] != "9007199254740993" || records[2][indexes["total_duration_ms"]] != "" {
+	if records[1][indexes["record_type"]] != "metadata" ||
+		records[1][indexes["id"]] != "" ||
+		records[2][indexes["kind"]] != "'=danger" ||
+		records[2][indexes["config_version"]] != "9007199254740993" ||
+		records[2][indexes["total_duration_ms"]] != "" {
 		t.Fatalf("CSV malformed %+v", records[:3])
 	}
 	if records[1][indexes["export_target_id"]] != "1" {
@@ -365,12 +393,17 @@ func TestTransferLegacyReadOnly(t *testing.T) {
 				execTestSQL(t, db, schemaV2)
 			}
 			if version >= 3 {
-				execTestSQL(t, db, `ALTER TABLE targets ADD COLUMN rules TEXT NOT NULL DEFAULT '{}';ALTER TABLE checks ADD COLUMN total_duration_ms REAL;ALTER TABLE checks ADD COLUMN config_version INTEGER;ALTER TABLE checks ADD COLUMN rules_snapshot TEXT;`)
+				execTestSQL(t, db, legacyV3Columns)
 			}
 			if version >= 4 {
 				execTestSQL(t, db, `ALTER TABLE checks ADD COLUMN error_category TEXT`)
 			}
-			execTestSQL(t, db, fmt.Sprintf(`PRAGMA user_version=%d;INSERT INTO targets(name,url,interval_seconds,timeout_seconds,enabled,created_at,next_check_at) VALUES('old','https://example.test',5,1,1,0,0);INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at) VALUES(1,'https://example.test','',200,1,'ok','secret',0)`, version))
+			execTestSQL(t, db, fmt.Sprintf(`
+				PRAGMA user_version=%d;
+				INSERT INTO targets(name,url,interval_seconds,timeout_seconds,enabled,created_at,next_check_at)
+				VALUES('old','https://example.test',5,1,1,0,0);
+				INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at)
+				VALUES(1,'https://example.test','',200,1,'ok','secret',0)`, version))
 			err = ExportConfiguration(context.Background(), path, filepath.Join(t.TempDir(), "config.json"), true)
 			requireNoError(t, err)
 			err = ExportHistory(context.Background(), path, filepath.Join(t.TempDir(), "history.json"), 1, time.Unix(0, 0), time.Now(), "json")

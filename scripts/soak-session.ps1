@@ -34,15 +34,49 @@ if($Action -eq 'Status'){
     $record=Get-Content -LiteralPath $SessionFile -Raw | ConvertFrom-Json
     $directory=Cache-Path $record.output_directory
     $alive=Worker-IsAlive $record
-    $progress=$null;$result=$null;$failure=$null
-    if(Test-Path -LiteralPath (Join-Path $directory 'progress.json')){$progress=Get-Content -LiteralPath (Join-Path $directory 'progress.json') -Raw|ConvertFrom-Json}
-    if(Test-Path -LiteralPath (Join-Path $directory 'result.json')){$result=Get-Content -LiteralPath (Join-Path $directory 'result.json') -Raw|ConvertFrom-Json}
-    if(Test-Path -LiteralPath (Join-Path $directory 'failure.txt')){$failure=Get-Content -LiteralPath (Join-Path $directory 'failure.txt') -Raw}
-    $validResult=$result -and $result.worker_pid -eq $record.worker_pid -and $result.configured_seconds -eq $record.configured_seconds -and $result.elapsed_seconds -ge $record.configured_seconds -and $result.phase -eq 'completed' -and $result.passed -and $result.cleanup.passed
+    $progress = $null
+    $result = $null
+    $failure = $null
+    if (Test-Path -LiteralPath (Join-Path $directory 'progress.json')) {
+        $progress = Get-Content -LiteralPath (Join-Path $directory 'progress.json') -Raw | ConvertFrom-Json
+    }
+    if (Test-Path -LiteralPath (Join-Path $directory 'result.json')) {
+        $result = Get-Content -LiteralPath (Join-Path $directory 'result.json') -Raw | ConvertFrom-Json
+    }
+    if (Test-Path -LiteralPath (Join-Path $directory 'failure.txt')) {
+        $failure = Get-Content -LiteralPath (Join-Path $directory 'failure.txt') -Raw
+    }
+    $validResult = $result -and
+        $result.worker_pid -eq $record.worker_pid -and
+        $result.configured_seconds -eq $record.configured_seconds -and
+        $result.elapsed_seconds -ge $record.configured_seconds -and
+        $result.phase -eq 'completed' -and
+        $result.passed -and
+        $result.cleanup.passed
     $failed=$failure -or ($result -and ($result.phase -eq 'failed' -or $result.passed -eq $false -or $result.cleanup.passed -eq $false))
-    $stale=$alive -and $progress -and $progress.phase -eq 'measuring' -and ([DateTimeOffset]::UtcNow-[DateTimeOffset]$progress.updated_utc).TotalSeconds -gt 30
-    $state=if($failed){'failed'}elseif($validResult -and -not $alive){'completed'}elseif($stale){'stale'}elseif($alive){'running'}else{'incomplete'}
-    [ordered]@{state=$state;worker_alive=$alive;session=$record;progress=$progress;result=$result;failure=$failure}|ConvertTo-Json -Depth 12
+    $stale = $alive -and
+        $progress -and
+        $progress.phase -eq 'measuring' -and
+        ([DateTimeOffset]::UtcNow-[DateTimeOffset]$progress.updated_utc).TotalSeconds -gt 30
+    $state = if ($failed) {
+        'failed'
+    } elseif ($validResult -and -not $alive) {
+        'completed'
+    } elseif ($stale) {
+        'stale'
+    } elseif ($alive) {
+        'running'
+    } else {
+        'incomplete'
+    }
+    [ordered]@{
+        state = $state
+        worker_alive = $alive
+        session = $record
+        progress = $progress
+        result = $result
+        failure = $failure
+    } | ConvertTo-Json -Depth 12
     return
 }
 if(-not $IsWindows){throw '此后台启动器仅用于Windows；其它系统可直接运行node scripts/soak.cjs'}
@@ -50,7 +84,9 @@ $sessionParent=Split-Path $SessionFile -Parent
 if(-not (Test-Path -LiteralPath $sessionParent -PathType Container)){throw '会话记录的父目录不存在，未启动worker'}
 $lockPath=$SessionFile+'.lock'
 $lockStream=$null;$tempStream=$null;$temporary=$null;$worker=$null;$workerTicks=$null;$nodeExecutable=$null;$published=$false
-$oldSeconds=$env:PULSE_SOAK_SECONDS;$oldOutput=$env:PULSE_SOAK_OUT;$oldMutation=$env:PULSE_SOAK_MUTATION_SECONDS
+$oldSeconds = $env:PULSE_SOAK_SECONDS
+$oldOutput = $env:PULSE_SOAK_OUT
+$oldMutation = $env:PULSE_SOAK_MUTATION_SECONDS
 try{
     # The lock covers prior-state validation, process start and session publication.
     $lockStream=[IO.File]::Open($lockPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
@@ -73,13 +109,38 @@ try{
     $temporary=$SessionFile+'.tmp-'+[Guid]::NewGuid().ToString('N')
     $tempStream=[IO.File]::Open($temporary,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     $placeholder=[Text.Encoding]::UTF8.GetBytes('{"state":"launching"}')
-    $tempStream.Write($placeholder);$tempStream.Flush($true)
-    $env:PULSE_SOAK_SECONDS=$Seconds.ToString();$env:PULSE_SOAK_OUT=$OutputDirectory;$env:PULSE_SOAK_MUTATION_SECONDS=$MutationSeconds.ToString()
-    $worker=Start-Process -FilePath $nodeExecutable -ArgumentList @('scripts/soak.cjs') -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput ($logStem+'.stdout.log') -RedirectStandardError ($logStem+'.stderr.log') -PassThru
+    $tempStream.Write($placeholder)
+    $tempStream.Flush($true)
+    $env:PULSE_SOAK_SECONDS = $Seconds.ToString()
+    $env:PULSE_SOAK_OUT = $OutputDirectory
+    $env:PULSE_SOAK_MUTATION_SECONDS = $MutationSeconds.ToString()
+    $worker = Start-Process -FilePath $nodeExecutable `
+        -ArgumentList @('scripts/soak.cjs') `
+        -WorkingDirectory $root `
+        -WindowStyle Hidden `
+        -RedirectStandardOutput ($logStem+'.stdout.log') `
+        -RedirectStandardError ($logStem+'.stderr.log') `
+        -PassThru
     $workerTicks=$worker.StartTime.ToUniversalTime().Ticks.ToString()
-    $record=[ordered]@{worker_pid=$worker.Id;worker_started_ticks=$workerTicks;worker_path=$nodeExecutable;started_utc=[DateTime]::UtcNow.ToString('o');configured_seconds=$Seconds;source_commit=$commit;dirty_preflight=[bool]$dirty.Count;output_directory=$OutputDirectory;stdout_log=$logStem+'.stdout.log';stderr_log=$logStem+'.stderr.log'}
+    $record = [ordered]@{
+        worker_pid = $worker.Id
+        worker_started_ticks = $workerTicks
+        worker_path = $nodeExecutable
+        started_utc = [DateTime]::UtcNow.ToString('o')
+        configured_seconds = $Seconds
+        source_commit = $commit
+        dirty_preflight = [bool]$dirty.Count
+        output_directory = $OutputDirectory
+        stdout_log = $logStem+'.stdout.log'
+        stderr_log = $logStem+'.stderr.log'
+    }
     $encoded=[Text.Encoding]::UTF8.GetBytes(($record|ConvertTo-Json))
-    $tempStream.Position=0;$tempStream.SetLength(0);$tempStream.Write($encoded);$tempStream.Flush($true);$tempStream.Dispose();$tempStream=$null
+    $tempStream.Position = 0
+    $tempStream.SetLength(0)
+    $tempStream.Write($encoded)
+    $tempStream.Flush($true)
+    $tempStream.Dispose()
+    $tempStream = $null
     Move-Item -LiteralPath $temporary -Destination $SessionFile -Force
     $published=$true
     $record|ConvertTo-Json

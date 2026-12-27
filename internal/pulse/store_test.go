@@ -16,6 +16,13 @@ func requireNoError(t testing.TB, err error) {
 	}
 }
 
+// 直接构造旧版测试库，避免用待测迁移逻辑生成自己的输入。
+const legacyV3Columns = `
+ALTER TABLE targets ADD COLUMN rules TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE checks ADD COLUMN total_duration_ms REAL;
+ALTER TABLE checks ADD COLUMN config_version INTEGER;
+ALTER TABLE checks ADD COLUMN rules_snapshot TEXT;`
+
 func execTestSQL(t testing.TB, db *sql.DB, query string, args ...any) {
 	t.Helper()
 	_, err := db.Exec(query, args...)
@@ -98,7 +105,13 @@ func TestStoreLifecycle(t *testing.T) {
 func TestStoreValidationAndRetention(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	for _, edit := range []func(*TargetInput){func(i *TargetInput) { i.Name = "" }, func(i *TargetInput) { i.URL = "example.com" }, func(i *TargetInput) { i.IntervalSeconds = 4 }, func(i *TargetInput) { i.TimeoutSeconds = 31 }, func(i *TargetInput) { i.URL = "http://user:pass@example.com" }} {
+	for _, edit := range []func(*TargetInput){
+		func(i *TargetInput) { i.Name = "" },
+		func(i *TargetInput) { i.URL = "example.com" },
+		func(i *TargetInput) { i.IntervalSeconds = 4 },
+		func(i *TargetInput) { i.TimeoutSeconds = 31 },
+		func(i *TargetInput) { i.URL = "http://user:pass@example.com" },
+	} {
 		in := inputFor("https://example.com")
 		edit(&in)
 		if _, err := s.SaveTarget(ctx, 0, in); !errors.Is(err, ErrValidation) {
@@ -109,7 +122,10 @@ func TestStoreValidationAndRetention(t *testing.T) {
 	// 直接准备旧历史，验证真实记录路径会清理过期和超过上限的数据。
 	tx, _ := s.db.Begin()
 	for n := 0; n < 1002; n++ {
-		_, err := tx.Exec("INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at) VALUES(?,?,?,?,?,?,?,?)", target.ID, target.URL, target.URL, 200, 1, "ok", "old", time.Now().Add(-31*24*time.Hour).UnixMilli())
+		_, err := tx.Exec(
+			"INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at) VALUES(?,?,?,?,?,?,?,?)",
+			target.ID, target.URL, target.URL, 200, 1, "ok", "old", time.Now().Add(-31*24*time.Hour).UnixMilli(),
+		)
 		requireNoError(t, err)
 	}
 	tx.Commit()
@@ -134,7 +150,10 @@ func TestStoreHidesExpiredHistoryAndLimitsSamples(t *testing.T) {
 	tx, err := s.db.Begin()
 	requireNoError(t, err)
 	for n := 0; n < 1002; n++ {
-		_, err = tx.Exec("INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at) VALUES(?,?,?,?,?,?,?,?)", target.ID, target.URL, target.URL, 200, 1, "ok", "fixture", time.Now().UnixMilli())
+		_, err = tx.Exec(
+			"INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at) VALUES(?,?,?,?,?,?,?,?)",
+			target.ID, target.URL, target.URL, 200, 1, "ok", "fixture", time.Now().UnixMilli(),
+		)
 		requireNoError(t, err)
 	}
 	err = tx.Commit()

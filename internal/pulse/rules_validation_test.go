@@ -54,7 +54,11 @@ func TestRulesValidationPreservesValidPayloads(t *testing.T) {
 	raw := json.RawMessage(`{"EXPECTED_STATUSES":[404,200,404],"BODY_CONTAINS":"line1\nline2\r\n\t\u0000","JSON_EQUALS":[{"POINTER":"/n","EQUALS":9007199254740993},{"pointer":"","equals":null}]}`)
 	rules, err := parseRules(raw)
 	requireNoError(t, err)
-	if string(rules.JSONEquals[0].Equals) != "9007199254740993" || rules.BodyContains != "line1\nline2\r\n\t\x00" || len(rules.ExpectedStatuses) != 2 || rules.ExpectedStatuses[0] != 200 || rules.ExpectedStatuses[1] != 404 {
+	if string(rules.JSONEquals[0].Equals) != "9007199254740993" ||
+		rules.BodyContains != "line1\nline2\r\n\t\x00" ||
+		len(rules.ExpectedStatuses) != 2 ||
+		rules.ExpectedStatuses[0] != 200 ||
+		rules.ExpectedStatuses[1] != 404 {
 		t.Fatalf("valid rule values changed: %#v", rules)
 	}
 	for _, raw := range []string{`{"body_contains":"a","body_contains":"b"}`, `{"json_equals":[{"equals":"line

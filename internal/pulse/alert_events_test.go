@@ -152,7 +152,13 @@ func TestAlertEventSchedulerRecordsWithoutDesktopAtCompletion(t *testing.T) {
 func eventCheck(t *testing.T, s *Store, target Target, kind, session string, desktop bool) *AlertEvent {
 	t.Helper()
 	now := time.Now()
-	e, err := s.recordCheckWithEvents(context.Background(), target, Result{Kind: kind, StatusCode: 503, URL: target.URL, Detail: "secret response token", ErrorCategory: "untrusted private text"}, now, now, session, desktop)
+	e, err := s.recordCheckWithEvents(context.Background(), target, Result{
+		Kind:          kind,
+		StatusCode:    503,
+		URL:           target.URL,
+		Detail:        "secret response token",
+		ErrorCategory: "untrusted private text",
+	}, now, now, session, desktop)
 	requireNoError(t, err)
 	return e
 }

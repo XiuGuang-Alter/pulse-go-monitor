@@ -97,11 +97,26 @@ func recordAlertTx(ctx context.Context, tx *sql.Tx, target Target, result Result
 	if err != nil || kind == "" {
 		return nil, err
 	}
-	event := &AlertEvent{TargetID: target.ID, TargetName: target.Name, ConfigVersion: target.Version, CheckID: checkID, Kind: kind, ErrorCategory: safeEventCategory(normalizedErrorCategory(result.Kind, result.StatusCode, result.ErrorCategory)), OccurredAt: now.UnixMilli(), NotificationStatus: "disabled"}
+	event := &AlertEvent{
+		TargetID:           target.ID,
+		TargetName:         target.Name,
+		ConfigVersion:      target.Version,
+		CheckID:            checkID,
+		Kind:               kind,
+		ErrorCategory:      safeEventCategory(normalizedErrorCategory(result.Kind, result.StatusCode, result.ErrorCategory)),
+		OccurredAt:         now.UnixMilli(),
+		NotificationStatus: "disabled",
+	}
 	if options.desktop {
 		event.NotificationStatus = "queued"
 	}
-	inserted, err := tx.ExecContext(ctx, `INSERT INTO alert_events(target_id,target_name,config_version,check_id,kind,error_category,occurred_at,notification_status,notification_reason) VALUES(?,?,?,?,?,?,?,?,?)`, event.TargetID, event.TargetName, event.ConfigVersion, event.CheckID, event.Kind, event.ErrorCategory, event.OccurredAt, event.NotificationStatus, "")
+	inserted, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO alert_events(target_id,target_name,config_version,check_id,kind,error_category,occurred_at,notification_status,notification_reason) VALUES(?,?,?,?,?,?,?,?,?)`,
+		event.TargetID, event.TargetName, event.ConfigVersion, event.CheckID,
+		event.Kind, event.ErrorCategory, event.OccurredAt,
+		event.NotificationStatus, "",
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +135,11 @@ func recordAlertTx(ctx context.Context, tx *sql.Tx, target Target, result Result
 		return nil, err
 	}
 	cutoff := now.Add(-retentionWindow).UnixMilli()
-	_, err = tx.ExecContext(ctx, `DELETE FROM alert_events WHERE target_id=? AND (occurred_at<? OR id NOT IN (SELECT id FROM alert_events WHERE target_id=? AND occurred_at>=? ORDER BY id DESC LIMIT 1000))`, target.ID, cutoff, target.ID, cutoff)
+	_, err = tx.ExecContext(
+		ctx,
+		`DELETE FROM alert_events WHERE target_id=? AND (occurred_at<? OR id NOT IN (SELECT id FROM alert_events WHERE target_id=? AND occurred_at>=? ORDER BY id DESC LIMIT 1000))`,
+		target.ID, cutoff, target.ID, cutoff,
+	)
 	return event, err
 }
 
@@ -132,7 +151,10 @@ func (s *Store) interruptAlertEvents(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `UPDATE alert_events SET notification_status='interrupted',notification_reason='' WHERE notification_status IN ('queued','sending')`); err != nil {
+	if _, err = tx.ExecContext(
+		ctx,
+		`UPDATE alert_events SET notification_status='interrupted',notification_reason='' WHERE notification_status IN ('queued','sending')`,
+	); err != nil {
 		return err
 	}
 	if err = interruptRuntimeIncidents(ctx, tx, "", "restarted", time.Now()); err != nil {
@@ -164,7 +186,11 @@ func (s *Store) claimAlertEvent(ctx context.Context, event desktopAlert) (bool, 
 	defer tx.Rollback()
 	updated, err := tx.ExecContext(ctx, `UPDATE alert_events SET notification_status='sending',notification_reason=''
  WHERE id=? AND target_id=? AND config_version=? AND notification_status='queued' AND occurred_at>=?
- AND EXISTS(SELECT 1 FROM targets WHERE id=? AND enabled=1 AND version=?)`, event.eventID, event.targetID, event.version, time.Now().Add(-retentionWindow).UnixMilli(), event.targetID, event.version)
+ AND EXISTS(SELECT 1 FROM targets WHERE id=? AND enabled=1 AND version=?)`,
+		event.eventID, event.targetID, event.version,
+		time.Now().Add(-retentionWindow).UnixMilli(),
+		event.targetID, event.version,
+	)
 	if err != nil {
 		return false, err
 	}
@@ -173,7 +199,11 @@ func (s *Store) claimAlertEvent(ctx context.Context, event desktopAlert) (bool, 
 		return false, err
 	}
 	if n == 0 {
-		_, err = tx.ExecContext(ctx, `UPDATE alert_events SET notification_status='skipped',notification_reason='configuration_changed' WHERE id=? AND notification_status='queued'`, event.eventID)
+		_, err = tx.ExecContext(
+			ctx,
+			`UPDATE alert_events SET notification_status='skipped',notification_reason='configuration_changed' WHERE id=? AND notification_status='queued'`,
+			event.eventID,
+		)
 		if err != nil {
 			return false, err
 		}
@@ -182,7 +212,11 @@ func (s *Store) claimAlertEvent(ctx context.Context, event desktopAlert) (bool, 
 }
 
 func (s *Store) finishAlertEvent(ctx context.Context, id int64, status, reason string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE alert_events SET notification_status=?,notification_reason=? WHERE id=? AND notification_status IN ('queued','sending')`, status, reason, id)
+	_, err := s.db.ExecContext(
+		ctx,
+		`UPDATE alert_events SET notification_status=?,notification_reason=? WHERE id=? AND notification_status IN ('queued','sending')`,
+		status, reason, id,
+	)
 	return err
 }
 
@@ -202,7 +236,12 @@ func (s *Store) AlertEvents(ctx context.Context, targetID int64, limit int, befo
 			return nil, err
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+eventColumns+` FROM alert_events WHERE (?=0 OR target_id=?) AND occurred_at>=? AND (?=0 OR id<?) ORDER BY id DESC LIMIT ?`, targetID, targetID, time.Now().Add(-retentionWindow).UnixMilli(), before, before, limit)
+	rows, err := s.db.QueryContext(
+		ctx,
+		`SELECT `+eventColumns+` FROM alert_events WHERE (?=0 OR target_id=?) AND occurred_at>=? AND (?=0 OR id<?) ORDER BY id DESC LIMIT ?`,
+		targetID, targetID, time.Now().Add(-retentionWindow).UnixMilli(),
+		before, before, limit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +249,11 @@ func (s *Store) AlertEvents(ctx context.Context, targetID int64, limit int, befo
 	events := []AlertEvent{}
 	for rows.Next() {
 		var e AlertEvent
-		if err = rows.Scan(&e.ID, &e.TargetID, &e.TargetName, &e.ConfigVersion, &e.CheckID, &e.Kind, &e.ErrorCategory, &e.OccurredAt, &e.NotificationStatus, &e.NotificationReason); err != nil {
+		if err = rows.Scan(
+			&e.ID, &e.TargetID, &e.TargetName, &e.ConfigVersion,
+			&e.CheckID, &e.Kind, &e.ErrorCategory, &e.OccurredAt,
+			&e.NotificationStatus, &e.NotificationReason,
+		); err != nil {
 			return nil, err
 		}
 		// Keep output categories fixed even when inspecting a manually changed DB.

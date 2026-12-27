@@ -42,7 +42,10 @@ func m4Fixture(tb testing.TB) (*Store, Target) {
 		tb.Fatal(err)
 	}
 	defer tx.Rollback()
-	insert, err := tx.Prepare(`INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at,total_duration_ms,config_version,rules_snapshot) VALUES(?,?,?,?,?,?,?, ?,50,1,'{}')`)
+	insert, err := tx.Prepare(
+		`INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at,` +
+			`total_duration_ms,config_version,rules_snapshot) VALUES(?,?,?,?,?,?,?, ?,50,1,'{}')`,
+	)
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -71,7 +74,11 @@ func m4Fixture(tb testing.TB) (*Store, Target) {
 			}
 		}
 		for day := 0; day < 30; day++ {
-			if _, err := tx.Exec(`INSERT INTO daily_summaries(target_id,date,samples,successes,duration_sum_ms,max_ms,migration_partial) VALUES(?,?,?,?,?,?,0)`, id, today.AddDate(0, 0, -day).Format("2006-01-02"), counts[day], successes[day], sums[day], maxima[day]); err != nil {
+			if _, err := tx.Exec(
+				`INSERT INTO daily_summaries(target_id,date,samples,successes,duration_sum_ms,max_ms,migration_partial) VALUES(?,?,?,?,?,?,0)`,
+				id, today.AddDate(0, 0, -day).Format("2006-01-02"),
+				counts[day], successes[day], sums[day], maxima[day],
+			); err != nil {
 				tb.Fatal(err)
 			}
 		}
@@ -178,7 +185,11 @@ func TestM4QueryPlans(t *testing.T) {
 		{"daily", `SELECT * FROM daily_summaries WHERE target_id=1 AND date>='2000-01-01' AND date<='2100-01-01' ORDER BY date`},
 	}
 	if _, ok := any(s).(m4Categories); ok {
-		queries = append(queries, struct{ name, sql string }{"categories", `SELECT kind,status_code,error_category,COUNT(*) FROM checks WHERE target_id=1 AND checked_at>=0 AND kind!='ok' GROUP BY kind,status_code,error_category`})
+		queries = append(queries, struct{ name, sql string }{
+			"categories",
+			`SELECT kind,status_code,error_category,COUNT(*) FROM checks ` +
+				`WHERE target_id=1 AND checked_at>=0 AND kind!='ok' GROUP BY kind,status_code,error_category`,
+		})
 	} else {
 		t.Log("categories: N/A in v1.1")
 	}

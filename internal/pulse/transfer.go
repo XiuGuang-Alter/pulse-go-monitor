@@ -82,7 +82,13 @@ func exportTargets(ctx context.Context, tx *sql.Tx, version int, dest string, fu
 		return err
 	}
 	defer rows.Close()
-	doc := configurationFile{FormatVersion: configurationFormatVersion, GeneratedAt: time.Now().UTC(), Redacted: !full, ContainsSensitiveData: full, Targets: []TargetInput{}}
+	doc := configurationFile{
+		FormatVersion:         configurationFormatVersion,
+		GeneratedAt:           time.Now().UTC(),
+		Redacted:              !full,
+		ContainsSensitiveData: full,
+		Targets:               []TargetInput{},
+	}
 	for rows.Next() {
 		var in TargetInput
 		var rules string
@@ -101,7 +107,11 @@ func exportTargets(ctx context.Context, tx *sql.Tx, version int, dest string, fu
 	if err = rows.Close(); err != nil {
 		return err
 	}
-	return writeNewOutput(ctx, dest, func(w io.Writer) error { enc := json.NewEncoder(w); enc.SetIndent("", "  "); return enc.Encode(doc) })
+	return writeNewOutput(ctx, dest, func(w io.Writer) error {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(doc)
+	})
 }
 
 // ImportConfiguration performs every format and target validation before any
@@ -160,7 +170,11 @@ func ImportConfiguration(ctx context.Context, input, dest string, keepEnabled, d
 		os.Remove(tempPath)
 		return report, err
 	}
-	defer func() { os.Remove(tempPath); os.Remove(tempPath + "-wal"); os.Remove(tempPath + "-shm") }()
+	defer func() {
+		os.Remove(tempPath)
+		os.Remove(tempPath + "-wal")
+		os.Remove(tempPath + "-shm")
+	}()
 	store, err := OpenStore(tempPath)
 	if err != nil {
 		return report, err
@@ -251,7 +265,9 @@ func parseConfiguration(ctx context.Context, raw []byte) ([]TargetInput, error) 
 	if err = decoder.Decode(&doc); err != nil {
 		return nil, fmt.Errorf("%w：配置字段类型、格式或未知字段无效", ErrValidation)
 	}
-	if doc.FormatVersion == nil || *doc.FormatVersion != configurationFormatVersion || doc.GeneratedAt == nil || doc.GeneratedAt.IsZero() || doc.Redacted == nil || doc.ContainsSensitiveData == nil || doc.Targets == nil {
+	if doc.FormatVersion == nil || *doc.FormatVersion != configurationFormatVersion ||
+		doc.GeneratedAt == nil || doc.GeneratedAt.IsZero() ||
+		doc.Redacted == nil || doc.ContainsSensitiveData == nil || doc.Targets == nil {
 		return nil, fmt.Errorf("%w：配置版本或必填元数据无效", ErrValidation)
 	}
 	if *doc.Redacted {
@@ -266,10 +282,19 @@ func parseConfiguration(ctx context.Context, raw []byte) ([]TargetInput, error) 
 	targets := make([]TargetInput, 0, len(*doc.Targets))
 	seen := map[string]bool{}
 	for i, target := range *doc.Targets {
-		if target.Name == nil || target.URL == nil || target.IntervalSeconds == nil || target.TimeoutSeconds == nil || target.Enabled == nil {
+		if target.Name == nil || target.URL == nil ||
+			target.IntervalSeconds == nil || target.TimeoutSeconds == nil ||
+			target.Enabled == nil {
 			return nil, fmt.Errorf("%w：目标%d缺少必填配置", ErrValidation, i+1)
 		}
-		in := TargetInput{Name: *target.Name, URL: *target.URL, IntervalSeconds: *target.IntervalSeconds, TimeoutSeconds: *target.TimeoutSeconds, Enabled: *target.Enabled, Rules: target.Rules}
+		in := TargetInput{
+			Name:            *target.Name,
+			URL:             *target.URL,
+			IntervalSeconds: *target.IntervalSeconds,
+			TimeoutSeconds:  *target.TimeoutSeconds,
+			Enabled:         *target.Enabled,
+			Rules:           target.Rules,
+		}
 		if err = validateTarget(&in); err != nil {
 			return nil, fmt.Errorf("目标%d：%w", i+1, err)
 		}
@@ -415,7 +440,20 @@ func exportChecks(ctx context.Context, tx *sql.Tx, version int, dest string, tar
 	}
 	observed := time.Now().UTC()
 	cutoff := observed.Add(-retentionWindow)
-	meta := historyExportMetadata{GeneratedAt: observed, TargetID: targetID, RangeFromUTC: from.UTC(), RangeToUTC: to.UTC(), RetentionCutoffUTC: cutoff, TimeBasis: "checked_at", RangeBounds: "[from,to)", RetainedDataOnly: true, Complete30Days: false, Redacted: true, DurationUnit: "milliseconds", Notice: "仅导出仍保留且在滚动30天内的明细；每目标最多1000条，不代表完整30日，不支持导回为监测事实"}
+	meta := historyExportMetadata{
+		GeneratedAt:        observed,
+		TargetID:           targetID,
+		RangeFromUTC:       from.UTC(),
+		RangeToUTC:         to.UTC(),
+		RetentionCutoffUTC: cutoff,
+		TimeBasis:          "checked_at",
+		RangeBounds:        "[from,to)",
+		RetainedDataOnly:   true,
+		Complete30Days:     false,
+		Redacted:           true,
+		DurationUnit:       "milliseconds",
+		Notice:             "仅导出仍保留且在滚动30天内的明细；每目标最多1000条，不代表完整30日，不支持导回为监测事实",
+	}
 	columns := `id,target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at,`
 	if version >= 3 {
 		columns += `total_duration_ms,config_version,rules_snapshot,`
@@ -427,7 +465,12 @@ func exportChecks(ctx context.Context, tx *sql.Tx, version int, dest string, tar
 	} else {
 		columns += `NULL`
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT "+columns+" FROM checks WHERE target_id=? AND checked_at>=? AND checked_at>=? AND checked_at<? ORDER BY checked_at,id", targetID, ceilMilliseconds(cutoff), ceilMilliseconds(from), ceilMilliseconds(to))
+	rows, err := tx.QueryContext(
+		ctx,
+		"SELECT "+columns+" FROM checks WHERE target_id=? AND checked_at>=? AND checked_at>=? AND checked_at<? ORDER BY checked_at,id",
+		targetID,
+		ceilMilliseconds(cutoff), ceilMilliseconds(from), ceilMilliseconds(to),
+	)
 	if err != nil {
 		return err
 	}
@@ -481,15 +524,35 @@ func ceilMilliseconds(t time.Time) int64 {
 	return ms
 }
 
-var historyCSVColumns = []string{"record_type", "export_format_version", "export_target_id", "range_from_utc", "range_to_utc", "retention_cutoff_utc", "retained_data_only", "complete_30_days", "range_bounds", "time_basis", "notice", "id", "target_id", "input_url", "final_url", "status_code", "duration_ms", "kind", "error_category", "detail", "checked_at_unix_ms", "checked_at_utc", "total_duration_ms", "config_version", "rules_snapshot"}
+// 元数据行和检查行共用相同表头；元数据行的检查明细列留空。
+var historyCSVColumns = []string{
+	"record_type", "export_format_version", "export_target_id",
+	"range_from_utc", "range_to_utc", "retention_cutoff_utc",
+	"retained_data_only", "complete_30_days",
+	"range_bounds", "time_basis", "notice",
+	"id", "target_id",
+	"input_url", "final_url",
+	"status_code", "duration_ms",
+	"kind", "error_category", "detail",
+	"checked_at_unix_ms", "checked_at_utc",
+	"total_duration_ms", "config_version", "rules_snapshot",
+}
 
 func writeHistoryCSV(ctx context.Context, w io.Writer, rows *sql.Rows, meta historyExportMetadata) error {
 	writer := csv.NewWriter(w)
 	if err := writer.Write(historyCSVColumns); err != nil {
 		return err
 	}
-	prefix := []string{"metadata", "1", strconv.FormatInt(meta.TargetID, 10), meta.RangeFromUTC.Format(time.RFC3339Nano), meta.RangeToUTC.Format(time.RFC3339Nano), meta.RetentionCutoffUTC.Format(time.RFC3339Nano), "true", "false", meta.RangeBounds, meta.TimeBasis, meta.Notice}
-	metadata := append(append([]string{}, prefix...), make([]string, len(historyCSVColumns)-len(prefix))...)
+	prefix := []string{
+		"metadata", "1", strconv.FormatInt(meta.TargetID, 10),
+		meta.RangeFromUTC.Format(time.RFC3339Nano),
+		meta.RangeToUTC.Format(time.RFC3339Nano),
+		meta.RetentionCutoffUTC.Format(time.RFC3339Nano),
+		"true", "false",
+		meta.RangeBounds, meta.TimeBasis, meta.Notice,
+	}
+	metadata := make([]string, len(historyCSVColumns))
+	copy(metadata, prefix)
 	if err := writer.Write(metadata); err != nil {
 		return err
 	}
@@ -511,7 +574,16 @@ func writeHistoryCSV(ctx context.Context, w io.Writer, rows *sql.Rows, meta hist
 		}
 		values := append([]string{}, prefix...)
 		values[0] = "check"
-		values = append(values, strconv.FormatInt(r.ID, 10), strconv.FormatInt(r.TargetID, 10), csvSafeText(r.InputURL), csvSafeText(r.FinalURL), strconv.Itoa(r.StatusCode), strconv.FormatFloat(r.DurationMS, 'g', -1, 64), csvSafeText(r.Kind), csvSafeText(r.ErrorCategory), csvSafeText(r.Detail), strconv.FormatInt(r.CheckedAt, 10), csvSafeText(time.UnixMilli(r.CheckedAt).UTC().Format(time.RFC3339Nano)), total, version, csvSafeText(string(r.RulesSnapshot)))
+		values = append(values,
+			strconv.FormatInt(r.ID, 10), strconv.FormatInt(r.TargetID, 10),
+			csvSafeText(r.InputURL), csvSafeText(r.FinalURL),
+			strconv.Itoa(r.StatusCode),
+			strconv.FormatFloat(r.DurationMS, 'g', -1, 64),
+			csvSafeText(r.Kind), csvSafeText(r.ErrorCategory), csvSafeText(r.Detail),
+			strconv.FormatInt(r.CheckedAt, 10),
+			csvSafeText(time.UnixMilli(r.CheckedAt).UTC().Format(time.RFC3339Nano)),
+			total, version, csvSafeText(string(r.RulesSnapshot)),
+		)
 		for i := 0; i < len(prefix); i++ {
 			values[i] = csvSafeText(values[i])
 		}
@@ -530,7 +602,9 @@ func writeHistoryCSV(ctx context.Context, w io.Writer, rows *sql.Rows, meta hist
 // tab/CR/LF prefixes interpreted by spreadsheet importers.
 func csvSafeText(text string) string {
 	trimmed := strings.TrimLeftFunc(text, func(r rune) bool { return r <= 32 || unicode.IsSpace(r) || r == '\uFEFF' })
-	if strings.ContainsAny(text, "\t\r\n") || strings.HasPrefix(trimmed, "=") || strings.HasPrefix(trimmed, "+") || strings.HasPrefix(trimmed, "-") || strings.HasPrefix(trimmed, "@") {
+	if strings.ContainsAny(text, "\t\r\n") ||
+		strings.HasPrefix(trimmed, "=") || strings.HasPrefix(trimmed, "+") ||
+		strings.HasPrefix(trimmed, "-") || strings.HasPrefix(trimmed, "@") {
 		return "'" + text
 	}
 	return text

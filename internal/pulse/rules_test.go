@@ -13,7 +13,18 @@ func TestRulesValidation(t *testing.T) {
 			t.Fatal(raw, err)
 		}
 	}
-	for _, raw := range []string{`[]`, `{"other":1}`, `{"expected_statuses":[199]}`, `{"expected_statuses":[600]}`, `{"json_equals":[{"pointer":"bad","equals":0}]}`, `{"json_equals":[{"pointer":"/~2","equals":0}]}`, `{"json_equals":[{"pointer":"/a"}]}`, `{"json_equals":[{"pointer":"/a","equals":{}}]}`, `{"json_equals":[{"pointer":"/a","equals":1e1001}]}`, `{"body_contains":"` + strings.Repeat("a", 257) + `"}`} {
+	for _, raw := range []string{
+		`[]`,
+		`{"other":1}`,
+		`{"expected_statuses":[199]}`,
+		`{"expected_statuses":[600]}`,
+		`{"json_equals":[{"pointer":"bad","equals":0}]}`,
+		`{"json_equals":[{"pointer":"/~2","equals":0}]}`,
+		`{"json_equals":[{"pointer":"/a"}]}`,
+		`{"json_equals":[{"pointer":"/a","equals":{}}]}`,
+		`{"json_equals":[{"pointer":"/a","equals":1e1001}]}`,
+		`{"body_contains":"` + strings.Repeat("a", 257) + `"}`,
+	} {
 		if _, err := parseRules(json.RawMessage(raw)); err == nil {
 			t.Errorf("accepted %s", raw)
 		}

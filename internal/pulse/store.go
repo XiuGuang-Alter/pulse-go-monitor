@@ -29,7 +29,10 @@ func OpenStore(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	s := &Store{db: db}
-	fail := func(err error) (*Store, error) { db.Close(); return nil, err }
+	fail := func(err error) (*Store, error) {
+		db.Close()
+		return nil, err
+	}
 	_, err = db.Exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;`)
 	if err != nil {
 		return fail(err)
@@ -55,7 +58,11 @@ type rowScanner interface{ Scan(...any) error }
 func scanTarget(row rowScanner) (Target, error) {
 	var t Target
 	var rules string
-	err := row.Scan(&t.ID, &t.Name, &t.URL, &t.IntervalSeconds, &t.TimeoutSeconds, &t.Enabled, &t.CreatedAt, &t.NextCheckAt, &t.Version, &rules)
+	err := row.Scan(
+		&t.ID, &t.Name, &t.URL,
+		&t.IntervalSeconds, &t.TimeoutSeconds, &t.Enabled,
+		&t.CreatedAt, &t.NextCheckAt, &t.Version, &rules,
+	)
 	t.Rules = json.RawMessage(rules)
 	var configured CheckRules
 	if err == nil {
@@ -80,7 +87,12 @@ func insertTarget(ctx context.Context, tx *sql.Tx, in TargetInput, now int64) (s
 	if rules == "" {
 		rules = "{}"
 	}
-	return tx.ExecContext(ctx, `INSERT INTO targets(name,url,interval_seconds,timeout_seconds,enabled,created_at,next_check_at,rules) VALUES(?,?,?,?,?,?,?,?)`, in.Name, in.URL, in.IntervalSeconds, in.TimeoutSeconds, in.Enabled, now, now, rules)
+	return tx.ExecContext(
+		ctx,
+		`INSERT INTO targets(name,url,interval_seconds,timeout_seconds,enabled,created_at,next_check_at,rules) VALUES(?,?,?,?,?,?,?,?)`,
+		in.Name, in.URL, in.IntervalSeconds, in.TimeoutSeconds,
+		in.Enabled, now, now, rules,
+	)
 }
 
 func requireTarget(ctx context.Context, tx *sql.Tx, id int64) error {
@@ -131,7 +143,12 @@ func (s *Store) SaveTarget(ctx context.Context, id int64, in TargetInput) (Targe
 			return Target{}, err
 		}
 	} else {
-		result, e := tx.ExecContext(ctx, `UPDATE targets SET name=?,url=?,interval_seconds=?,timeout_seconds=?,enabled=?,next_check_at=?,rules=?,version=version+1 WHERE id=?`, in.Name, in.URL, in.IntervalSeconds, in.TimeoutSeconds, in.Enabled, now, string(in.Rules), id)
+		result, e := tx.ExecContext(
+			ctx,
+			`UPDATE targets SET name=?,url=?,interval_seconds=?,timeout_seconds=?,enabled=?,next_check_at=?,rules=?,version=version+1 WHERE id=?`,
+			in.Name, in.URL, in.IntervalSeconds, in.TimeoutSeconds,
+			in.Enabled, now, string(in.Rules), id,
+		)
 		if e != nil {
 			return Target{}, e
 		}
@@ -192,7 +209,12 @@ func (s *Store) ListTargets(ctx context.Context) ([]Target, error) {
 		indices[t.ID] = i
 	}
 	cutoff := time.Now().Add(-retentionWindow).UnixMilli()
-	rows, err := s.db.QueryContext(ctx, `SELECT c.`+strings.ReplaceAll(checkColumns, ",", ",c.")+` FROM targets t JOIN checks c ON c.id=(SELECT id FROM checks INDEXED BY checks_target_id WHERE target_id=t.id AND checked_at>=? ORDER BY id DESC LIMIT 1)`, cutoff)
+	rows, err := s.db.QueryContext(
+		ctx,
+		`SELECT c.`+strings.ReplaceAll(checkColumns, ",", ",c.")+
+			` FROM targets t JOIN checks c ON c.id=(SELECT id FROM checks INDEXED BY checks_target_id WHERE target_id=t.id AND checked_at>=? ORDER BY id DESC LIMIT 1)`,
+		cutoff,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +233,11 @@ func (s *Store) ListTargets(ctx context.Context) ([]Target, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err = s.db.QueryContext(ctx, `SELECT target_id,COUNT(*),COALESCE(SUM(CASE WHEN kind='ok' THEN 1 ELSE 0 END),0),COALESCE(AVG(duration_ms),0) FROM checks WHERE checked_at>=? GROUP BY target_id`, cutoff)
+	rows, err = s.db.QueryContext(
+		ctx,
+		`SELECT target_id,COUNT(*),COALESCE(SUM(CASE WHEN kind='ok' THEN 1 ELSE 0 END),0),COALESCE(AVG(duration_ms),0) FROM checks WHERE checked_at>=? GROUP BY target_id`,
+		cutoff,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -258,15 +284,33 @@ func (s *Store) recordCheck(ctx context.Context, t Target, r Result, checkedAt t
 	if len(rules) == 0 {
 		rules = json.RawMessage(`{}`)
 	}
-	inserted, err := tx.ExecContext(ctx, `INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at,total_duration_ms,config_version,rules_snapshot,error_category) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, t.ID, t.URL, r.URL, r.StatusCode, float64(r.Duration)/float64(time.Millisecond), r.Kind, r.Detail, checkedAt.UnixMilli(), total, t.Version, string(rules), normalizedErrorCategory(r.Kind, r.StatusCode, r.ErrorCategory))
+	inserted, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at,total_duration_ms,config_version,rules_snapshot,error_category) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		t.ID, t.URL, r.URL, r.StatusCode,
+		float64(r.Duration)/float64(time.Millisecond),
+		r.Kind, r.Detail, checkedAt.UnixMilli(),
+		total, t.Version, string(rules),
+		normalizedErrorCategory(r.Kind, r.StatusCode, r.ErrorCategory),
+	)
 	if err != nil {
 		return false, err
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM checks WHERE target_id=? AND (checked_at<? OR id NOT IN (SELECT id FROM checks WHERE target_id=? ORDER BY id DESC LIMIT ?))`, t.ID, time.Now().Add(-retentionWindow).UnixMilli(), t.ID, maxCheckRecords)
+	_, err = tx.ExecContext(
+		ctx,
+		`DELETE FROM checks WHERE target_id=? AND (checked_at<? OR id NOT IN (SELECT id FROM checks WHERE target_id=? ORDER BY id DESC LIMIT ?))`,
+		t.ID, time.Now().Add(-retentionWindow).UnixMilli(),
+		t.ID, maxCheckRecords,
+	)
 	if err != nil {
 		return false, err
 	}
-	updated, err := tx.ExecContext(ctx, `UPDATE targets SET next_check_at=? WHERE id=? AND version=?`, time.Now().Add(time.Duration(t.IntervalSeconds)*time.Second).UnixMilli(), t.ID, t.Version)
+	updated, err := tx.ExecContext(
+		ctx,
+		`UPDATE targets SET next_check_at=? WHERE id=? AND version=?`,
+		time.Now().Add(time.Duration(t.IntervalSeconds)*time.Second).UnixMilli(),
+		t.ID, t.Version,
+	)
 	if err != nil {
 		return false, err
 	}
@@ -312,7 +356,12 @@ func (s *Store) History(ctx context.Context, id int64, limit int, before int64) 
 	if _, err := s.GetTarget(ctx, id); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+checkColumns+` FROM checks INDEXED BY checks_target_id WHERE target_id=? AND checked_at>=? AND (?=0 OR id<?) ORDER BY id DESC LIMIT ?`, id, time.Now().Add(-retentionWindow).UnixMilli(), before, before, limit)
+	rows, err := s.db.QueryContext(
+		ctx,
+		`SELECT `+checkColumns+` FROM checks INDEXED BY checks_target_id WHERE target_id=? AND checked_at>=? AND (?=0 OR id<?) ORDER BY id DESC LIMIT ?`,
+		id, time.Now().Add(-retentionWindow).UnixMilli(),
+		before, before, limit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +379,12 @@ func (s *Store) History(ctx context.Context, id int64, limit int, before int64) 
 func scanCheck(row rowScanner) (CheckRecord, error) {
 	var r CheckRecord
 	var snapshot, category sql.NullString
-	err := row.Scan(&r.ID, &r.TargetID, &r.InputURL, &r.FinalURL, &r.StatusCode, &r.DurationMS, &r.Kind, &r.Detail, &r.CheckedAt, &r.TotalDurationMS, &r.ConfigVersion, &snapshot, &category)
+	err := row.Scan(
+		&r.ID, &r.TargetID, &r.InputURL, &r.FinalURL,
+		&r.StatusCode, &r.DurationMS, &r.Kind, &r.Detail,
+		&r.CheckedAt, &r.TotalDurationMS, &r.ConfigVersion,
+		&snapshot, &category,
+	)
 	if snapshot.Valid {
 		r.RulesSnapshot = json.RawMessage(snapshot.String)
 	}
@@ -344,7 +398,11 @@ func (s *Store) ErrorCategories(ctx context.Context, id int64) (map[string]int, 
 	if _, err := s.GetTarget(ctx, id); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT kind,status_code,error_category,COUNT(*) FROM checks WHERE target_id=? AND checked_at>=? AND kind<>'ok' GROUP BY kind,status_code,error_category`, id, time.Now().Add(-retentionWindow).UnixMilli())
+	rows, err := s.db.QueryContext(
+		ctx,
+		`SELECT kind,status_code,error_category,COUNT(*) FROM checks WHERE target_id=? AND checked_at>=? AND kind<>'ok' GROUP BY kind,status_code,error_category`,
+		id, time.Now().Add(-retentionWindow).UnixMilli(),
+	)
 	if err != nil {
 		return nil, err
 	}

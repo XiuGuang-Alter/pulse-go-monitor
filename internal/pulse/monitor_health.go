@@ -21,7 +21,15 @@ type MonitorHealth struct {
 func (s *Scheduler) Health(now time.Time) MonitorHealth {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	h := MonitorHealth{State: "healthy", InstanceID: s.instanceID, ObservedAt: now.UnixMilli(), LastScanAt: s.lastScanAt, LastWriteAt: s.lastWriteAt, SuccessfulWrites: s.successfulWrites, ConsecutiveErrors: s.readFailures}
+	h := MonitorHealth{
+		State:             "healthy",
+		InstanceID:        s.instanceID,
+		ObservedAt:        now.UnixMilli(),
+		LastScanAt:        s.lastScanAt,
+		LastWriteAt:       s.lastWriteAt,
+		SuccessfulWrites:  s.successfulWrites,
+		ConsecutiveErrors: s.readFailures,
+	}
 	for id, n := range s.writeFailures {
 		if _, running := s.running[id]; s.enabledIDs[id] || running {
 			h.AffectedTargets++

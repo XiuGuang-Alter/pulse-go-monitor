@@ -62,9 +62,31 @@ func TestDailyAPI(t *testing.T) {
 	}
 }
 
-const legacySchema = `CREATE TABLE targets(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,url TEXT NOT NULL,interval_seconds INTEGER NOT NULL,timeout_seconds INTEGER NOT NULL,enabled INTEGER NOT NULL,created_at INTEGER NOT NULL,next_check_at INTEGER NOT NULL,version INTEGER NOT NULL DEFAULT 1);
-CREATE TABLE checks(id INTEGER PRIMARY KEY AUTOINCREMENT,target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,input_url TEXT NOT NULL,final_url TEXT NOT NULL,status_code INTEGER NOT NULL,duration_ms REAL NOT NULL,kind TEXT NOT NULL,detail TEXT NOT NULL,checked_at INTEGER NOT NULL);
-CREATE INDEX checks_target_id ON checks(target_id,id DESC);PRAGMA user_version=1;`
+const legacySchema = `
+CREATE TABLE targets(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    interval_seconds INTEGER NOT NULL,
+    timeout_seconds INTEGER NOT NULL,
+    enabled INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    next_check_at INTEGER NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE checks(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+    input_url TEXT NOT NULL,
+    final_url TEXT NOT NULL,
+    status_code INTEGER NOT NULL,
+    duration_ms REAL NOT NULL,
+    kind TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    checked_at INTEGER NOT NULL
+);
+CREATE INDEX checks_target_id ON checks(target_id,id DESC);
+PRAGMA user_version=1;`
 
 func legacyDatabase(t *testing.T) string {
 	t.Helper()
@@ -74,7 +96,9 @@ func legacyDatabase(t *testing.T) string {
 	defer db.Close()
 	execTestSQL(t, db, legacySchema)
 	now := time.Now().UnixMilli()
-	execTestSQL(t, db, `INSERT INTO targets VALUES(7,'legacy','http://example.com',60,1,0,?,?,4); INSERT INTO checks VALUES(11,7,'http://example.com','http://example.com',200,12,'ok','legacy',?)`, now, now, now)
+	execTestSQL(t, db, `
+	INSERT INTO targets VALUES(7,'legacy','http://example.com',60,1,0,?,?,4);
+	INSERT INTO checks VALUES(11,7,'http://example.com','http://example.com',200,12,'ok','legacy',?)`, now, now, now)
 	return file
 }
 func TestMigrationLegacyAndRollback(t *testing.T) {
@@ -142,7 +166,12 @@ func TestDailyRetentionAtomicityAndUTCDays(t *testing.T) {
 	}
 	daily, err := s.Daily(ctx, target.ID, 3)
 	requireNoError(t, err)
-	if daily.Timezone != "UTC" || daily.Buckets[0].Availability != nil || daily.Buckets[0].AverageMS != nil || daily.Buckets[1].Samples != 1 || daily.Buckets[2].Samples != 1002 || !daily.Buckets[2].InProgress {
+	if daily.Timezone != "UTC" ||
+		daily.Buckets[0].Availability != nil ||
+		daily.Buckets[0].AverageMS != nil ||
+		daily.Buckets[1].Samples != 1 ||
+		daily.Buckets[2].Samples != 1002 ||
+		!daily.Buckets[2].InProgress {
 		t.Fatal(daily)
 	}
 	var n int

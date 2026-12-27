@@ -41,7 +41,10 @@ func TestCheckErrorCategoriesRespectRules(t *testing.T) {
 		{"tooLarge", 200, strings.Repeat("a", (1<<20)+1), CheckRules{BodyContains: "a"}, "body_too_large", "body_too_large"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(tc.status); io.WriteString(w, tc.body) }))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+			}))
 			defer server.Close()
 			result := CheckWithRules(context.Background(), server.URL+"?token=SYNTHETIC_SECRET", time.Second, tc.rules)
 			if got := categoryOf(t, result); got != tc.category || result.Kind != tc.kind {
@@ -142,7 +145,12 @@ func TestCheckControlledDNSCategory(t *testing.T) {
 	transport := &http.Transport{DialContext: (&net.Dialer{Resolver: resolver}).DialContext}
 	previous := http.DefaultTransport
 	http.DefaultTransport = transport
-	defer func() { http.DefaultTransport = previous; transport.CloseIdleConnections(); dns.Close(); <-done }()
+	defer func() {
+		http.DefaultTransport = previous
+		transport.CloseIdleConnections()
+		dns.Close()
+		<-done
+	}()
 	result := Check(context.Background(), "http://synthetic-dns.invalid/?token=SYNTHETIC_SECRET", time.Second)
 	if got := categoryOf(t, result); got != "dns" || result.Kind != "request_error" {
 		t.Fatalf("result=%+v", result)
@@ -190,7 +198,10 @@ func TestCheckTLSProtocolFailureCategory(t *testing.T) {
 	transport := &http.Transport{TLSClientConfig: &tls.Config{MaxVersion: tls.VersionTLS12}}
 	previous := http.DefaultTransport
 	http.DefaultTransport = transport
-	defer func() { http.DefaultTransport = previous; transport.CloseIdleConnections() }()
+	defer func() {
+		http.DefaultTransport = previous
+		transport.CloseIdleConnections()
+	}()
 	result := Check(context.Background(), server.URL, time.Second)
 	if result.ErrorCategory != "tls" || result.Kind != "request_error" {
 		t.Fatalf("result=%+v", result)
@@ -203,7 +214,10 @@ func TestCheckTransportTimeoutPreservesLegacyKind(t *testing.T) {
 	}}
 	previous := http.DefaultTransport
 	http.DefaultTransport = transport
-	defer func() { http.DefaultTransport = previous; transport.CloseIdleConnections() }()
+	defer func() {
+		http.DefaultTransport = previous
+		transport.CloseIdleConnections()
+	}()
 	result := Check(context.Background(), "http://synthetic-timeout.invalid", time.Second)
 	if result.ErrorCategory != "timeout" || result.Kind != "request_error" {
 		t.Fatalf("result=%+v", result)

@@ -82,7 +82,13 @@ func runServe(ctx context.Context, args []string, out, errOut io.Writer) int {
 		defer cleanup()
 		demoURL = "http://" + boundAddress + "/demo"
 	}
-	server := &http.Server{Handler: NewApp(store, scheduler).Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	server := &http.Server{
+		Handler:           NewApp(store, scheduler).Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 	if notifier != nil {
 		delivery := startDesktopAlertDelivery(ctx, store, notifier, log.New(errOut, "", log.LstdFlags))
 		defer delivery.stop()
@@ -148,7 +154,10 @@ func startDemo(store *Store, address string) (string, func(), error) {
 	}
 	address = listener.Addr().String()
 	server := &http.Server{Handler: demoHandler(), ReadHeaderTimeout: 5 * time.Second}
-	cleanup := func() { server.Close(); listener.Close() }
+	cleanup := func() {
+		server.Close()
+		listener.Close()
+	}
 	existing, err := store.ListTargets(context.Background())
 	if err != nil {
 		cleanup()
@@ -169,7 +178,13 @@ func startDemo(store *Store, address string) (string, func(), error) {
 			}
 		}
 		if !found {
-			_, err = store.SaveTarget(context.Background(), 0, TargetInput{Name: item.name, URL: url, IntervalSeconds: 10, TimeoutSeconds: 1, Enabled: true})
+			_, err = store.SaveTarget(context.Background(), 0, TargetInput{
+				Name:            item.name,
+				URL:             url,
+				IntervalSeconds: 10,
+				TimeoutSeconds:  1,
+				Enabled:         true,
+			})
 			if err != nil {
 				cleanup()
 				return "", nil, err

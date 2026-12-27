@@ -37,7 +37,14 @@ func TestHistoryExplainsActualAndTheoreticalRetention(t *testing.T) {
 	err = json.Unmarshal(rr.Body.Bytes(), &body)
 	requireNoError(t, err)
 	r := body.Retention
-	if r.MaxRecords != 1000 || r.MaxAgeDays != 30 || r.TheoreticalSeconds != 60000 || r.Records != 2 || r.Earliest == nil || *r.Earliest != first.UnixMilli() || r.Latest == nil || *r.Latest != last.UnixMilli() {
+	if r.MaxRecords != 1000 ||
+		r.MaxAgeDays != 30 ||
+		r.TheoreticalSeconds != 60000 ||
+		r.Records != 2 ||
+		r.Earliest == nil ||
+		*r.Earliest != first.UnixMilli() ||
+		r.Latest == nil ||
+		*r.Latest != last.UnixMilli() {
 		t.Fatalf("missing/misleading retention: %s", rr.Body.String())
 	}
 }

@@ -29,6 +29,10 @@ func (s *Store) Retention(ctx context.Context, id int64) (RetentionInfo, error) 
 		MaxRecords: maxCheckRecords, MaxAgeDays: retentionDays,
 		TheoreticalSeconds: min(int64(target.IntervalSeconds)*maxCheckRecords, int64(retentionWindow/time.Second)),
 	}
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*),MIN(checked_at),MAX(checked_at) FROM checks WHERE target_id=? AND checked_at>=?`, id, time.Now().Add(-retentionWindow).UnixMilli()).Scan(&r.Records, &r.EarliestCheckedAt, &r.LatestCheckedAt)
+	err = s.db.QueryRowContext(
+		ctx,
+		`SELECT COUNT(*),MIN(checked_at),MAX(checked_at) FROM checks WHERE target_id=? AND checked_at>=?`,
+		id, time.Now().Add(-retentionWindow).UnixMilli(),
+	).Scan(&r.Records, &r.EarliestCheckedAt, &r.LatestCheckedAt)
 	return r, err
 }

@@ -98,7 +98,9 @@ func TestDisplayDoesNotChangeRequestOrStoredConfiguration(t *testing.T) {
 func TestRedactsEveryProtectedKeyAndPreservesNonSecretEncoding(t *testing.T) {
 	raw := "https://example.com/?token=a&access_token=b&refresh_token=c&API_KEY=d&apikey=e&secret=f&password=g&passwd=h&signature=i&sig=j&visible=a%2Bb%20c"
 	got := redactURL(raw)
-	want := "https://example.com/?token=REDACTED&access_token=REDACTED&refresh_token=REDACTED&API_KEY=REDACTED&apikey=REDACTED&secret=REDACTED&password=REDACTED&passwd=REDACTED&signature=REDACTED&sig=REDACTED&visible=a%2Bb%20c"
+	want := "https://example.com/?token=REDACTED&access_token=REDACTED&refresh_token=REDACTED" +
+		"&API_KEY=REDACTED&apikey=REDACTED&secret=REDACTED&password=REDACTED" +
+		"&passwd=REDACTED&signature=REDACTED&sig=REDACTED&visible=a%2Bb%20c"
 	if got != want {
 		t.Fatalf("got %s", got)
 	}

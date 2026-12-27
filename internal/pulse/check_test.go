@@ -35,7 +35,17 @@ func TestCheckHTTPStatus(t *testing.T) {
 }
 
 func TestCheckInvalidURL(t *testing.T) {
-	for _, input := range []string{"", "/relative", "example.com", "http:///path", "http://:80", "ftp://example.com", "http://user:pass@example.com", "http://example.com:abc", "http://example.com:99999"} {
+	for _, input := range []string{
+		"",
+		"/relative",
+		"example.com",
+		"http:///path",
+		"http://:80",
+		"ftp://example.com",
+		"http://user:pass@example.com",
+		"http://example.com:abc",
+		"http://example.com:99999",
+	} {
 		t.Run(input, func(t *testing.T) {
 			got := Check(context.Background(), input, time.Second)
 			if got.Kind != "invalid_input" || got.StatusCode != 0 || got.Detail == "" {

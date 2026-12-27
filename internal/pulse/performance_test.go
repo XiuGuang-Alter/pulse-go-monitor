@@ -29,7 +29,22 @@ func TestPerformanceMatrix(t *testing.T) {
 	defer file.Close()
 	writer := csv.NewWriter(file)
 	defer writer.Flush()
-	writer.Write([]string{"go", "os", "arch", "cpus", "targets", "concurrency", "round", "upstream_delay_ms", "elapsed_ms", "completed_per_second", "peak_active", "peak_goroutines", "peak_heap_bytes", "heap_growth_bytes"})
+	writer.Write([]string{
+		"go",
+		"os",
+		"arch",
+		"cpus",
+		"targets",
+		"concurrency",
+		"round",
+		"upstream_delay_ms",
+		"elapsed_ms",
+		"completed_per_second",
+		"peak_active",
+		"peak_goroutines",
+		"peak_heap_bytes",
+		"heap_growth_bytes",
+	})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
@@ -45,7 +60,13 @@ func TestPerformanceMatrix(t *testing.T) {
 				t.Run(fmt.Sprintf("targets%d/concurrency%d/round%d", count, concurrency, round), func(t *testing.T) {
 					store := testStore(t)
 					for index := 0; index < count; index++ {
-						input := TargetInput{Name: fmt.Sprintf("synthetic-%d", index), URL: fmt.Sprintf("%s/check/%d", server.URL, index), IntervalSeconds: 86400, TimeoutSeconds: 5, Enabled: true}
+						input := TargetInput{
+							Name:            fmt.Sprintf("synthetic-%d", index),
+							URL:             fmt.Sprintf("%s/check/%d", server.URL, index),
+							IntervalSeconds: 86400,
+							TimeoutSeconds:  5,
+							Enabled:         true,
+						}
 						if _, err := store.SaveTarget(context.Background(), 0, input); err != nil {
 							t.Fatal(err)
 						}
@@ -71,7 +92,12 @@ func TestPerformanceMatrix(t *testing.T) {
 						}
 						running[url] = true
 						mu.Unlock()
-						defer func() { mu.Lock(); delete(running, url); mu.Unlock(); active.Add(-1) }()
+						defer func() {
+							mu.Lock()
+							delete(running, url)
+							mu.Unlock()
+							active.Add(-1)
+						}()
 						return Check(ctx, url, timeout)
 					}
 					scheduler, err := NewScheduler(store, concurrency, checker)
@@ -107,7 +133,11 @@ func TestPerformanceMatrix(t *testing.T) {
 					elapsed := time.Since(started)
 					scheduler.Stop()
 					var completed, distinct, failures int
-					requireNoError(t, store.db.QueryRow("SELECT COUNT(*),COUNT(DISTINCT target_id),COALESCE(SUM(CASE WHEN kind!='ok' THEN 1 ELSE 0 END),0) FROM checks").Scan(&completed, &distinct, &failures))
+					err = store.db.QueryRow(
+						"SELECT COUNT(*),COUNT(DISTINCT target_id),"+
+							"COALESCE(SUM(CASE WHEN kind!='ok' THEN 1 ELSE 0 END),0) FROM checks",
+					).Scan(&completed, &distinct, &failures)
+					requireNoError(t, err)
 					if completed != count || distinct != count || failures != 0 || int(peak.Load()) > concurrency || active.Load() != 0 {
 						t.Fatalf("count=%d distinct=%d failures=%d peak=%d active=%d", completed, distinct, failures, peak.Load(), active.Load())
 					}
@@ -116,7 +146,22 @@ func TestPerformanceMatrix(t *testing.T) {
 						t.Fatal(issue)
 					default:
 					}
-					row := []string{runtime.Version(), runtime.GOOS, runtime.GOARCH, strconv.Itoa(runtime.NumCPU()), strconv.Itoa(count), strconv.Itoa(concurrency), strconv.Itoa(round), "50", fmt.Sprintf("%.3f", float64(elapsed)/float64(time.Millisecond)), fmt.Sprintf("%.3f", float64(count)/elapsed.Seconds()), fmt.Sprint(peak.Load()), fmt.Sprint(peakGo), fmt.Sprint(peakHeap), fmt.Sprint(peakHeap - baseline)}
+					row := []string{
+						runtime.Version(),
+						runtime.GOOS,
+						runtime.GOARCH,
+						strconv.Itoa(runtime.NumCPU()),
+						strconv.Itoa(count),
+						strconv.Itoa(concurrency),
+						strconv.Itoa(round),
+						"50",
+						fmt.Sprintf("%.3f", float64(elapsed)/float64(time.Millisecond)),
+						fmt.Sprintf("%.3f", float64(count)/elapsed.Seconds()),
+						fmt.Sprint(peak.Load()),
+						fmt.Sprint(peakGo),
+						fmt.Sprint(peakHeap),
+						fmt.Sprint(peakHeap - baseline),
+					}
 					requireNoError(t, writer.Write(row))
 					writer.Flush()
 					requireNoError(t, writer.Error())

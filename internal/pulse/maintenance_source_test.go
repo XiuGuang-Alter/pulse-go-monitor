@@ -32,14 +32,23 @@ func TestMaintenanceNewPathAndOutput(t *testing.T) {
 		os.Remove(p)
 	}
 	injected := errors.New("injected write failure")
-	if err := writeNewOutput(context.Background(), dest, func(w io.Writer) error { w.Write([]byte("partial")); return injected }); !errors.Is(err, injected) {
+	if err := writeNewOutput(context.Background(), dest, func(w io.Writer) error {
+		w.Write([]byte("partial"))
+		return injected
+	}); !errors.Is(err, injected) {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("partial output published", err)
 	}
-	requireNoError(t, writeNewOutput(context.Background(), dest, func(w io.Writer) error { _, err := io.WriteString(w, "first"); return err }))
-	if err := writeNewOutput(context.Background(), dest, func(w io.Writer) error { _, err := io.WriteString(w, "second"); return err }); err == nil {
+	requireNoError(t, writeNewOutput(context.Background(), dest, func(w io.Writer) error {
+		_, err := io.WriteString(w, "first")
+		return err
+	}))
+	if err := writeNewOutput(context.Background(), dest, func(w io.Writer) error {
+		_, err := io.WriteString(w, "second")
+		return err
+	}); err == nil {
 		t.Fatal("overwrote output")
 	}
 	b, _ := os.ReadFile(dest)

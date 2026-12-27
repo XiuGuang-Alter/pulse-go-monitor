@@ -297,11 +297,15 @@ func extractVerifiedBackup(ctx context.Context, archive, snapshot string) (Backu
 	if err = decoder.Decode(&struct{}{}); err != io.EOF {
 		return empty, errors.New("备份清单含额外内容")
 	}
-	if manifest.FormatVersion != backupFormatVersion || manifest.SchemaVersion < 1 || manifest.SchemaVersion > currentSchemaVersion {
+	if manifest.FormatVersion != backupFormatVersion ||
+		manifest.SchemaVersion < 1 || manifest.SchemaVersion > currentSchemaVersion {
 		return empty, errors.New("不支持备份格式或数据库版本")
 	}
 	_, offset := manifest.CreatedAt.Zone()
-	if manifest.CreatedAt.IsZero() || offset != 0 || manifest.AppVersion == "" || !manifest.ContainsRawData || manifest.SnapshotSize <= 0 || manifest.SnapshotSize > backupExtractLimit || manifest.SnapshotSize != int64(entries["database.db"].UncompressedSize64) {
+	if manifest.CreatedAt.IsZero() || offset != 0 ||
+		manifest.AppVersion == "" || !manifest.ContainsRawData ||
+		manifest.SnapshotSize <= 0 || manifest.SnapshotSize > backupExtractLimit ||
+		manifest.SnapshotSize != int64(entries["database.db"].UncompressedSize64) {
 		return empty, errors.New("备份清单元数据无效")
 	}
 	digest, err := hex.DecodeString(manifest.SHA256)
@@ -333,7 +337,10 @@ func extractVerifiedBackup(ctx context.Context, archive, snapshot string) (Backu
 	if err != nil {
 		return empty, err
 	}
-	if actual.SnapshotSize != manifest.SnapshotSize || actual.SHA256 != manifest.SHA256 || actual.SchemaVersion != manifest.SchemaVersion || !reflect.DeepEqual(actual.Counts, manifest.Counts) {
+	if actual.SnapshotSize != manifest.SnapshotSize ||
+		actual.SHA256 != manifest.SHA256 ||
+		actual.SchemaVersion != manifest.SchemaVersion ||
+		!reflect.DeepEqual(actual.Counts, manifest.Counts) {
 		return empty, errors.New("备份校验和、版本或数据计数不匹配")
 	}
 	return manifest, nil
@@ -358,7 +365,10 @@ func validateZipDirectory(f *os.File, size int64) error {
 		if len(e) != 22+int(binary.LittleEndian.Uint16(e[20:])) {
 			continue
 		}
-		if binary.LittleEndian.Uint16(e[4:]) != 0 || binary.LittleEndian.Uint16(e[6:]) != 0 || binary.LittleEndian.Uint16(e[8:]) != 2 || binary.LittleEndian.Uint16(e[10:]) != 2 || binary.LittleEndian.Uint32(e[12:]) > 64<<10 {
+		// 本格式只接受单磁盘、两个条目且中央目录不超过 64 KiB 的归档。
+		if binary.LittleEndian.Uint16(e[4:]) != 0 || binary.LittleEndian.Uint16(e[6:]) != 0 ||
+			binary.LittleEndian.Uint16(e[8:]) != 2 || binary.LittleEndian.Uint16(e[10:]) != 2 ||
+			binary.LittleEndian.Uint32(e[12:]) > 64<<10 {
 			return errors.New("备份 ZIP 目录或条目数量无效")
 		}
 		directorySize := int64(binary.LittleEndian.Uint32(e[12:]))
@@ -412,7 +422,10 @@ func validateZipDirectory(f *os.File, size int64) error {
 			if _, err := f.ReadAt(local, start); err != nil {
 				return err
 			}
-			if binary.LittleEndian.Uint32(local) != 0x04034b50 || binary.LittleEndian.Uint16(local[6:]) != binary.LittleEndian.Uint16(record[8:]) || binary.LittleEndian.Uint16(local[8:]) != binary.LittleEndian.Uint16(record[10:]) {
+			// 本地文件头的标志位和压缩方法必须与中央目录一致。
+			if binary.LittleEndian.Uint32(local) != 0x04034b50 ||
+				binary.LittleEndian.Uint16(local[6:]) != binary.LittleEndian.Uint16(record[8:]) ||
+				binary.LittleEndian.Uint16(local[8:]) != binary.LittleEndian.Uint16(record[10:]) {
 				return errors.New("备份 ZIP 本地条目头无效")
 			}
 			localNameSize := int(binary.LittleEndian.Uint16(local[26:]))
@@ -453,11 +466,15 @@ func validateZipDirectory(f *os.File, size int64) error {
 					return errors.New("备份 ZIP 数据描述符截断")
 				}
 				descriptor = descriptor[signatureSize:]
-				if binary.LittleEndian.Uint32(descriptor) != binary.LittleEndian.Uint32(record[16:]) || binary.LittleEndian.Uint32(descriptor[4:]) != compressed || binary.LittleEndian.Uint32(descriptor[8:]) != uncompressed {
+				if binary.LittleEndian.Uint32(descriptor) != binary.LittleEndian.Uint32(record[16:]) ||
+					binary.LittleEndian.Uint32(descriptor[4:]) != compressed ||
+					binary.LittleEndian.Uint32(descriptor[8:]) != uncompressed {
 					return errors.New("备份 ZIP 数据描述符不匹配")
 				}
 				end += int64(signatureSize + 12)
-			} else if binary.LittleEndian.Uint32(local[14:]) != binary.LittleEndian.Uint32(record[16:]) || binary.LittleEndian.Uint32(local[18:]) != compressed || binary.LittleEndian.Uint32(local[22:]) != uncompressed {
+			} else if binary.LittleEndian.Uint32(local[14:]) != binary.LittleEndian.Uint32(record[16:]) ||
+				binary.LittleEndian.Uint32(local[18:]) != compressed ||
+				binary.LittleEndian.Uint32(local[22:]) != uncompressed {
 				return errors.New("备份 ZIP 本地大小或校验和不匹配")
 			}
 			spans = append(spans, span{start: start, end: end})

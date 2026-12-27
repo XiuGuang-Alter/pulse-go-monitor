@@ -88,10 +88,15 @@ func TestRulesExactValueForEditing(t *testing.T) {
 		t.Fatal("exact UI value lost", target.RuleValuesJSON)
 	}
 }
+
 func TestRulesImmutableInFlightSnapshot(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { close(started); <-release; w.Write([]byte(`{"code":1}`)) }))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+		w.Write([]byte(`{"code":1}`))
+	}))
 	defer upstream.Close()
 	s := testStore(t)
 	in := inputFor(upstream.URL)

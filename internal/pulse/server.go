@@ -108,7 +108,16 @@ func (a *App) Handler() http.Handler {
 		}
 		var memory runtime.MemStats
 		runtime.ReadMemStats(&memory)
-		jsonResponse(w, 200, map[string]any{"monitor_health": a.scheduler.Health(time.Now()), "status": "ok", "started_at": a.startedAt.UnixMilli(), "server_time": time.Now().UnixMilli(), "running": a.scheduler.RunningCount(), "concurrency": a.scheduler.concurrency, "heap_alloc_bytes": memory.HeapAlloc, "goroutines": runtime.NumGoroutine()})
+		jsonResponse(w, 200, map[string]any{
+			"monitor_health":   a.scheduler.Health(time.Now()),
+			"status":           "ok",
+			"started_at":       a.startedAt.UnixMilli(),
+			"server_time":      time.Now().UnixMilli(),
+			"running":          a.scheduler.RunningCount(),
+			"concurrency":      a.scheduler.concurrency,
+			"heap_alloc_bytes": memory.HeapAlloc,
+			"goroutines":       runtime.NumGoroutine(),
+		})
 	})
 	mux.HandleFunc("GET /api/targets", func(w http.ResponseWriter, r *http.Request) {
 		targets, err := a.store.ListTargets(r.Context())
@@ -190,7 +199,13 @@ func (a *App) Handler() http.Handler {
 			apiError(w, err)
 			return
 		}
-		jsonResponse(w, 200, map[string]any{"retention": retention, "items": records, "next_before_id": next, "error_categories": categories, "category_scope": "retained_checks"})
+		jsonResponse(w, 200, map[string]any{
+			"retention":        retention,
+			"items":            records,
+			"next_before_id":   next,
+			"error_categories": categories,
+			"category_scope":   "retained_checks",
+		})
 	}))
 	mux.HandleFunc("GET /api/targets/{id}/daily", withID(func(w http.ResponseWriter, r *http.Request, id int64) {
 		var err error
@@ -217,7 +232,10 @@ func (a *App) Handler() http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set(
+			"Content-Security-Policy",
+			"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+		)
 		host := r.Host
 		if h, _, err := net.SplitHostPort(host); err == nil {
 			host = h

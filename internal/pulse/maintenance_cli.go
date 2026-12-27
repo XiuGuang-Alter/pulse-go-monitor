@@ -40,13 +40,16 @@ func runMaintenance(ctx context.Context, args []string, out, errOut io.Writer) i
 	var source, input, dest, fromRaw, toRaw, format string
 	var full, keep, dry bool
 	var target int64
-	switch command {
-	case "backup", "export-config", "export-history":
+
+	usesSourceDB := command == "backup" || command == "export-config" || command == "export-history"
+	needsNewDBPath := command == "restore" || command == "import-config"
+	switch {
+	case usesSourceDB:
 		flags.StringVar(&source, "db", "", "源数据库")
 		flags.StringVar(&dest, "out", "", "新输出文件")
-	case "verify":
+	case command == "verify":
 		flags.StringVar(&input, "in", "", "备份归档")
-	case "restore", "import-config":
+	case needsNewDBPath:
 		flags.StringVar(&input, "in", "", "输入文件")
 		flags.StringVar(&dest, "db", "", "全新数据库路径")
 	default:
@@ -74,7 +77,10 @@ func runMaintenance(ctx context.Context, args []string, out, errOut io.Writer) i
 		fmt.Fprintln(errOut, "维护命令参数无效；运行 maintain help 查看用法")
 		return 2
 	}
-	if flags.NArg() != 0 || ((command == "backup" || command == "export-config" || command == "export-history") && (source == "" || dest == "")) || ((command == "restore" || command == "import-config") && (input == "" || dest == "")) || (command == "verify" && input == "") {
+	if flags.NArg() != 0 ||
+		(usesSourceDB && (source == "" || dest == "")) ||
+		(needsNewDBPath && (input == "" || dest == "")) ||
+		(command == "verify" && input == "") {
 		fmt.Fprintln(errOut, "缺少或多余参数：请按 maintain help 填写 -db、-in、-out 等必需项")
 		return 2
 	}

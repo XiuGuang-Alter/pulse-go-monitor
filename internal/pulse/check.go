@@ -70,7 +70,10 @@ func CheckWithRules(ctx context.Context, rawURL string, timeout time.Duration, r
 		},
 	}))
 	started := time.Now()
-	defer func() { result.TotalDuration = time.Since(started); result.durationMeasured = true }()
+	defer func() {
+		result.TotalDuration = time.Since(started)
+		result.durationMeasured = true
+	}()
 	response, err := client.Do(req)
 	result.Duration = time.Since(started)
 	if err != nil {
@@ -143,7 +146,9 @@ func requestErrorCategory(err error) string {
 	var certificate x509.CertificateInvalidError
 	var record tls.RecordHeaderError
 	var alert tls.AlertError
-	if errors.As(err, &verification) || errors.As(err, &authority) || errors.As(err, &hostname) || errors.As(err, &certificate) || errors.As(err, &record) || errors.As(err, &alert) {
+	if errors.As(err, &verification) || errors.As(err, &authority) ||
+		errors.As(err, &hostname) || errors.As(err, &certificate) ||
+		errors.As(err, &record) || errors.As(err, &alert) {
 		return "tls"
 	}
 	var operation *net.OpError

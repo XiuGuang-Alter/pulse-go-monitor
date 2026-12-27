@@ -23,7 +23,11 @@ func TestStorePersistsAndInfersErrorCategories(t *testing.T) {
 		{"ok", 404, ""}, {"request_error", 0, "unknown"}, {"http_error", 404, "http_4xx"}, {"http_error", 503, "http_5xx"},
 		{"http_error", 300, "http_other"}, {"assertion_failed", 200, "assertion"}, {"timeout", 0, "timeout"}, {"invalid_input", 0, "input"}, {"body_too_large", 200, "body_too_large"},
 	} {
-		execTestSQL(t, s.db, `INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at) VALUES(?,?,?, ?,1,?,'old DNS text must not be parsed',?)`, target.ID, target.URL, target.URL, tc.status, tc.kind, time.Now().UnixMilli())
+		execTestSQL(t, s.db,
+			`INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at)
+			 VALUES(?,?,?, ?,1,?,'old DNS text must not be parsed',?)`,
+			target.ID, target.URL, target.URL, tc.status, tc.kind, time.Now().UnixMilli(),
+		)
 		rows, err := s.History(ctx, target.ID, 1, 0)
 		requireNoError(t, err)
 		if got := categoryOf(t, rows[0]); got != tc.want {
@@ -60,7 +64,11 @@ func TestStoreErrorCategoriesRetainedFailuresOnly(t *testing.T) {
 		{"request_error", 0, nil, time.Now()}, {"http_error", 500, nil, time.Now()}, {"assertion_failed", 200, nil, time.Now()},
 		{"timeout", 0, "timeout", time.Now().Add(-31 * 24 * time.Hour)},
 	} {
-		execTestSQL(t, s.db, `INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at,error_category) VALUES(?,?,?, ?,1,?,'legacy',?,?)`, target.ID, target.URL, target.URL, tc.status, tc.kind, tc.at.UnixMilli(), tc.category)
+		execTestSQL(t, s.db,
+			`INSERT INTO checks(target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at,error_category)
+			 VALUES(?,?,?, ?,1,?,'legacy',?,?)`,
+			target.ID, target.URL, target.URL, tc.status, tc.kind, tc.at.UnixMilli(), tc.category,
+		)
 	}
 	categories, ok := any(s).(interface {
 		ErrorCategories(context.Context, int64) (map[string]int, error)
@@ -90,7 +98,7 @@ func TestMigrationSchema5AllPathsAndRollback(t *testing.T) {
 				execTestSQL(t, db, `INSERT INTO daily_summaries VALUES(7,?,17,12,123,45,0)`, utcDay(time.Now()).Format("2006-01-02"))
 			}
 			if version >= 3 {
-				execTestSQL(t, db, `ALTER TABLE targets ADD COLUMN rules TEXT NOT NULL DEFAULT '{}'; ALTER TABLE checks ADD COLUMN total_duration_ms REAL; ALTER TABLE checks ADD COLUMN config_version INTEGER; ALTER TABLE checks ADD COLUMN rules_snapshot TEXT; PRAGMA user_version=3;`)
+				execTestSQL(t, db, legacyV3Columns+" PRAGMA user_version=3;")
 				execTestSQL(t, db, `UPDATE targets SET rules='{"body_contains":"fixture"}'; UPDATE checks SET total_duration_ms=123.5,config_version=4,rules_snapshot='{"body_contains":"fixture"}';`)
 			}
 			if version == 4 {
@@ -114,13 +122,18 @@ func TestMigrationSchema5AllPathsAndRollback(t *testing.T) {
 				if version < 3 && history[0].TotalDurationMS != nil {
 					t.Fatal("legacy total duration fabricated")
 				}
-				if version >= 3 && (history[0].TotalDurationMS == nil || *history[0].TotalDurationMS != 123.5 || history[0].ConfigVersion == nil || *history[0].ConfigVersion != 4 || string(history[0].RulesSnapshot) != `{"body_contains":"fixture"}`) {
+				if version >= 3 && (history[0].TotalDurationMS == nil || *history[0].TotalDurationMS != 123.5 ||
+					history[0].ConfigVersion == nil || *history[0].ConfigVersion != 4 ||
+					string(history[0].RulesSnapshot) != `{"body_contains":"fixture"}`) {
 					t.Fatalf("snapshot changed: %+v", history[0])
 				}
 				if version >= 2 {
 					var samples, successes int
 					var sum, max float64
-					if err = s.db.QueryRow("SELECT samples,successes,duration_sum_ms,max_ms FROM daily_summaries WHERE target_id=7").Scan(&samples, &successes, &sum, &max); err != nil || samples != 17 || successes != 12 || sum != 123 || max != 45 {
+					err = s.db.QueryRow(
+						"SELECT samples,successes,duration_sum_ms,max_ms FROM daily_summaries WHERE target_id=7",
+					).Scan(&samples, &successes, &sum, &max)
+					if err != nil || samples != 17 || successes != 12 || sum != 123 || max != 45 {
 						t.Fatalf("daily changed: %d/%d/%f/%f %v", samples, successes, sum, max, err)
 					}
 					var metadata string
@@ -133,7 +146,14 @@ func TestMigrationSchema5AllPathsAndRollback(t *testing.T) {
 			// Force failure AFTER ALTER and PRAGMA have succeeded, during required-index creation.
 			db, err = sql.Open("sqlite", file)
 			requireNoError(t, err)
-			execTestSQL(t, db, "DROP TABLE incidents; DROP TABLE alert_states; DROP TABLE alert_events; ALTER TABLE checks DROP COLUMN error_category; PRAGMA user_version=3; DROP INDEX checks_stats; CREATE TABLE checks_stats(fixture INTEGER);")
+			execTestSQL(t, db, `
+				DROP TABLE incidents;
+				DROP TABLE alert_states;
+				DROP TABLE alert_events;
+				ALTER TABLE checks DROP COLUMN error_category;
+				PRAGMA user_version=3;
+				DROP INDEX checks_stats;
+				CREATE TABLE checks_stats(fixture INTEGER);`)
 			db.Close()
 			if s, err := OpenStore(file); err == nil {
 				s.Close()

@@ -38,7 +38,11 @@ func (s *Store) Daily(ctx context.Context, id int64, days int) (DailyResponse, e
 	for i := 0; i < days; i++ {
 		out.Buckets = append(out.Buckets, DailyBucket{Date: first.AddDate(0, 0, i).Format("2006-01-02"), InProgress: i == days-1})
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT date,samples,successes,duration_sum_ms,max_ms,migration_partial FROM daily_summaries WHERE target_id=? AND date>=? AND date<=? ORDER BY date`, id, first.Format("2006-01-02"), today.Format("2006-01-02"))
+	rows, err := s.db.QueryContext(
+		ctx,
+		`SELECT date,samples,successes,duration_sum_ms,max_ms,migration_partial FROM daily_summaries WHERE target_id=? AND date>=? AND date<=? ORDER BY date`,
+		id, first.Format("2006-01-02"), today.Format("2006-01-02"),
+	)
 	if err != nil {
 		return out, err
 	}
@@ -84,7 +88,9 @@ func recordDaily(ctx context.Context, tx *sql.Tx, id int64, r Result, at, now ti
 		}
 		duration := float64(r.Duration) / float64(time.Millisecond)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO daily_summaries(target_id,date,samples,successes,duration_sum_ms,max_ms) VALUES(?,?,1,?,?,?)
-   ON CONFLICT(target_id,date) DO UPDATE SET samples=samples+1,successes=successes+excluded.successes,duration_sum_ms=duration_sum_ms+excluded.duration_sum_ms,max_ms=MAX(max_ms,excluded.max_ms)`, id, day.Format("2006-01-02"), success, duration, duration); err != nil {
+   ON CONFLICT(target_id,date) DO UPDATE SET samples=samples+1,successes=successes+excluded.successes,duration_sum_ms=duration_sum_ms+excluded.duration_sum_ms,max_ms=MAX(max_ms,excluded.max_ms)`,
+			id, day.Format("2006-01-02"), success, duration, duration,
+		); err != nil {
 			return err
 		}
 	}

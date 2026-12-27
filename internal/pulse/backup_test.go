@@ -64,7 +64,7 @@ func backupFixture(t *testing.T, version int, wal bool) (string, *sql.DB) {
 		script += schemaV2
 	}
 	if version >= 3 {
-		script += `ALTER TABLE targets ADD COLUMN rules TEXT NOT NULL DEFAULT '{}'; ALTER TABLE checks ADD COLUMN total_duration_ms REAL; ALTER TABLE checks ADD COLUMN config_version INTEGER; ALTER TABLE checks ADD COLUMN rules_snapshot TEXT;`
+		script += legacyV3Columns
 	}
 	if version >= 4 {
 		script += `ALTER TABLE checks ADD COLUMN error_category TEXT;`
@@ -77,15 +77,22 @@ func backupFixture(t *testing.T, version int, wal bool) (string, *sql.DB) {
 	if wal {
 		execTestSQL(t, db, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0")
 	}
-	if _, err = db.Exec(`INSERT INTO targets(id,name,url,interval_seconds,timeout_seconds,enabled,created_at,next_check_at,version) VALUES(42,'synthetic','https://example.test/?token=fake-backup-token',5,1,0,0,0,7);
- INSERT INTO checks(id,target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at) VALUES(99,42,'https://example.test','https://example.test',200,4,'ok','old sample',1);`); err != nil {
+	if _, err = db.Exec(`
+		INSERT INTO targets(id,name,url,interval_seconds,timeout_seconds,enabled,created_at,next_check_at,version)
+		VALUES(42,'synthetic','https://example.test/?token=fake-backup-token',5,1,0,0,0,7);
+		INSERT INTO checks(id,target_id,input_url,final_url,status_code,duration_ms,kind,detail,checked_at)
+		VALUES(99,42,'https://example.test','https://example.test',200,4,'ok','old sample',1);`); err != nil {
 		t.Fatal(err)
 	}
 	if version >= 2 {
-		execTestSQL(t, db, `INSERT INTO daily_summaries VALUES(42,'2001-01-01',8,7,50,10,1); INSERT INTO monitor_metadata VALUES('synthetic','preserved');`)
+		execTestSQL(t, db, `
+			INSERT INTO daily_summaries VALUES(42,'2001-01-01',8,7,50,10,1);
+			INSERT INTO monitor_metadata VALUES('synthetic','preserved');`)
 	}
 	if version >= 3 {
-		execTestSQL(t, db, `UPDATE targets SET rules='{"body":{"kind":"contains","text":"synthetic-rule"}}'; UPDATE checks SET total_duration_ms=9.5,config_version=6,rules_snapshot='{"old":"synthetic-snapshot"}'`)
+		execTestSQL(t, db, `
+			UPDATE targets SET rules='{"body":{"kind":"contains","text":"synthetic-rule"}}';
+			UPDATE checks SET total_duration_ms=9.5,config_version=6,rules_snapshot='{"old":"synthetic-snapshot"}'`)
 	}
 	if version >= 4 {
 		execTestSQL(t, db, `UPDATE checks SET error_category='synthetic-category'`)

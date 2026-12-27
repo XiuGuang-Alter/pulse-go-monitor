@@ -242,7 +242,13 @@ func (s *Scheduler) launch(target Target) error {
 			}
 			s.mu.Unlock()
 			if event != nil && s.emitDesktopAlert != nil {
-				s.emitDesktopAlert(desktopAlert{eventID: event.ID, targetID: event.TargetID, version: event.ConfigVersion, name: event.TargetName, recovered: event.Kind == "recovery"})
+				s.emitDesktopAlert(desktopAlert{
+					eventID:   event.ID,
+					targetID:  event.TargetID,
+					version:   event.ConfigVersion,
+					name:      event.TargetName,
+					recovered: event.Kind == "recovery",
+				})
 			}
 		}
 	}()

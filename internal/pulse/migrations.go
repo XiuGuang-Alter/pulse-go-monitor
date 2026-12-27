@@ -57,7 +57,10 @@ func migrateStore(ctx context.Context, db *sql.DB) error {
 		}
 		if _, err = tx.ExecContext(ctx, `INSERT INTO daily_summaries(target_id,date,samples,successes,duration_sum_ms,max_ms,migration_partial)
    SELECT target_id,date(checked_at/1000.0,'unixepoch'),COUNT(*),SUM(CASE WHEN kind='ok' THEN 1 ELSE 0 END),SUM(duration_ms),MAX(duration_ms),1
-   FROM checks WHERE checked_at>=? AND checked_at<? GROUP BY target_id,date(checked_at/1000.0,'unixepoch')`, utcDay(now).AddDate(0, 0, -29).UnixMilli(), utcDay(now).AddDate(0, 0, 1).UnixMilli()); err != nil {
+   FROM checks WHERE checked_at>=? AND checked_at<? GROUP BY target_id,date(checked_at/1000.0,'unixepoch')`,
+			utcDay(now).AddDate(0, 0, -29).UnixMilli(),
+			utcDay(now).AddDate(0, 0, 1).UnixMilli(),
+		); err != nil {
 			return err
 		}
 		version = 2
@@ -89,7 +92,10 @@ func migrateStore(ctx context.Context, db *sql.DB) error {
 	if _, err = tx.ExecContext(ctx, "PRAGMA user_version=6"); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS checks_target_id ON checks(target_id,id DESC); CREATE INDEX IF NOT EXISTS checks_stats ON checks(target_id,checked_at,kind,duration_ms)"); err != nil {
+	if _, err = tx.ExecContext(
+		ctx,
+		"CREATE INDEX IF NOT EXISTS checks_target_id ON checks(target_id,id DESC); CREATE INDEX IF NOT EXISTS checks_stats ON checks(target_id,checked_at,kind,duration_ms)",
+	); err != nil {
 		return err
 	}
 	return tx.Commit()
